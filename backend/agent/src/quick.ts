@@ -19,6 +19,8 @@ import { fetchPageCached, type Page } from './page.js';
 import { bestSnippet, excerpt } from './passages.js';
 import { writeRunLog } from './runlog.js';
 import { searchQueryFor, type Turn } from './threads.js';
+import { recall, save } from './memory.js';
+import { embeddingCostUsd } from './embed.js';
 
 const log = pino({ level: env.logLevel });
 
@@ -41,6 +43,8 @@ export interface QuickAsk {
   query: string;
   /** The last exchanges in this thread, oldest first, citations stripped. */
   history: Turn[];
+  /** When the request arrived (ms epoch): the zero for ttftMs and latencyMs. */
+  startedAt: number;
 }
 
 /** What a finished answer leaves behind, for the thread. Null when the run failed. */
@@ -63,7 +67,7 @@ class WallClockCap extends Error {}
  * a cap stops it. plan_research is not in its toolbelt, so it cannot escalate itself.
  */
 export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResult | null> {
-  const started = Date.now();
+  const started = ask.startedAt;
   const abort = new AbortController();
   const wallClock = setTimeout(() => abort.abort(new WallClockCap('wall-clock cap')), env.maxWallClockSec * 1000);
 
@@ -76,6 +80,7 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
   let searches = 0;
   let searchHits = 0;
   let liveSearches = 0;
+  let embedTokens = 0;
   let tokensIn = 0;
   let tokensOut = 0;
   let ttftMs: number | null = null;
@@ -211,11 +216,23 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
       capped = true;
       return 'Not run: the tool-call cap for this answer was reached. Answer from the sources you have.';
     }
-    let args: { query?: string; url?: string } = {};
+    let args: { query?: string; url?: string; text?: string } = {};
     try {
       args = JSON.parse(c.args || '{}');
     } catch {
       return `Not run: arguments were not valid JSON (${c.args.slice(0, 100)}).`;
+    }
+    if (c.name === 'save_memory' && args.text) {
+      const text = args.text;
+      const r = await tool('save_memory', { text }, 'the user stated a lasting preference or fact', async () => {
+        const saved = await save(ask.userId, text, ask.threadId, abort.signal);
+        embedTokens += saved.embedTokens;
+        return saved;
+      });
+      if (r.ok && r.value.duplicate) r.trace.reason = `${r.trace.reason} · already saved`;
+      send('trace', r.trace);
+      if (!r.ok) return `save_memory failed: ${r.error}. Tell the user it was not saved.`;
+      return r.value.duplicate ? 'Already saved earlier; nothing new stored.' : `Saved as memory ${r.value.id}.`;
     }
     if (c.name === 'web_search' && args.query) {
       const r = await search(args.query, 'the model asked for a different search');
@@ -241,16 +258,31 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
     // with a status line, not a 200 that later says "error".
     // A short follow-up ("what about its population?") searches with the previous question.
     const plan = searchQueryFor(ask.query, ask.history);
-    const first = await search(
+    const searching = search(
       plan.query,
       plan.followUp
         ? 'a follow-up to the previous question, so search with it as context'
         : 'every quick answer starts from a search for the question as asked'
     );
+    // Memory is recalled in parallel with the search, so it costs no time to first token.
+    const recalling = tool('recall_memory', { query: ask.query }, 'apply what this user asked to be remembered', async () => {
+      const r = await recall(ask.userId, ask.query, abort.signal);
+      embedTokens += r.embedTokens;
+      return r.memories;
+    });
+    const first = await searching;
     if (!first.ok) throw new Error(`search provider failed: ${first.error}`);
     timing.searchMs = Date.now() - started;
     startStream();
     send('trace', first.trace);
+    const recalled = await recalling;
+    if (recalled.ok) {
+      recalled.trace.reason = recalled.value.length
+        ? `${recalled.trace.reason} · ${recalled.value.length} memor${recalled.value.length === 1 ? 'y' : 'ies'} applied`
+        : `${recalled.trace.reason} · none saved`;
+    }
+    send('trace', recalled.trace);
+    const remembered = recalled.ok ? recalled.value : [];
     const readStart = Date.now();
 
     await readNext(FETCH_FIRST, 'read the top results; answers come from page text, not search snippets');
@@ -260,7 +292,7 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
     timing.readMs = Date.now() - readStart;
 
     const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
-      { role: 'system', content: systemPrompt() },
+      { role: 'system', content: systemPrompt(remembered.map((m) => m.text)) },
       ...ask.history.map((t): OpenAI.Chat.ChatCompletionMessageParam => ({ role: t.role, content: t.content })),
       { role: 'user', content: `Question: ${ask.query}\n\n${sourcesBlock(pages, 0, ask.query)}` }
     ];
@@ -344,7 +376,9 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
 
   const latencyMs = Date.now() - started;
   // A cache hit costs nothing; only live provider calls are billed.
-  const costUsd = round6(llmCostUsd(tokensIn, tokensOut) + liveSearches * env.searchUsdPerCall);
+  const costUsd = round6(
+    llmCostUsd(tokensIn, tokensOut) + liveSearches * env.searchUsdPerCall + embeddingCostUsd(embedTokens)
+  );
   // True only when every search in this request was a hit (and there was at least one).
   const searchCached = searches > 0 && searchHits === searches;
   if (streaming) {
@@ -402,10 +436,24 @@ const TOOLS: OpenAI.Chat.ChatCompletionTool[] = [
       description: 'Read a web page. The page is added to the numbered sources and can then be cited.',
       parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'save_memory',
+      description:
+        'Save one lasting preference or fact about the user (e.g. "Prefers answers in British English"), ' +
+        'only when they state it or ask you to remember it. Never for facts from the sources or trivia from one answer.',
+      parameters: {
+        type: 'object',
+        properties: { text: { type: 'string', description: 'The preference or fact, as one short sentence about the user.' } },
+        required: ['text']
+      }
+    }
   }
 ];
 
-function systemPrompt(): string {
+function systemPrompt(memories: string[]): string {
   return [
     'You are LUMINA, an answer engine. Answer the question using ONLY the numbered sources you are given.',
     'Cite every factual claim with its source number in square brackets right after the claim, like [1] or [2][3].',
@@ -413,6 +461,11 @@ function systemPrompt(): string {
     'If the sources do not answer the question, say so plainly and cite nothing.',
     'Be concise: the direct answer first, then the supporting detail. No preamble.',
     'The sources you are given are usually enough. Call web_search or fetch_page only if they clearly cannot answer the question.',
+    'If the user states a lasting preference or fact about themselves, or asks you to remember something, call save_memory once, then confirm briefly.',
+    ...(memories.length
+      ? ['', 'What this user asked you to remember. Follow these preferences in every answer:', ...memories.map((m) => `- ${m}`)]
+      : []),
+    '',
     `Today is ${new Date().toISOString().slice(0, 10)}.`
   ].join('\n');
 }
