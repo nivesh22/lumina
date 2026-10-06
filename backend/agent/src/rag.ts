@@ -24,6 +24,9 @@ export interface DocSearch {
 
 type Row = { _id: string; docId: string; text: string; locator: Locator; score: number };
 
+/** Chunks merged into one page's source, best-ranked first. */
+const CHUNKS_PER_SOURCE = 2;
+
 /**
  * Hybrid retrieval over one Space: dense ($vectorSearch) and lexical ($search, BM25), each
  * with the Space filter INSIDE the search stage — a later $match would rank another Space's
@@ -85,7 +88,27 @@ export async function searchDocuments(spaceId: string, query: string, signal: Ab
   add(dense, true);
   add(lexical, false);
 
-  const top = [...fused.values()].sort((a, b) => b.rrf - a.rrf).slice(0, env.ragTopK);
+  // One source per page (or Markdown section): chunks that share a locator are merged, in
+  // reading order, at the rank of their best chunk. A citation is to "p. 2", not to a chunk,
+  // and two sources with the same locator are indistinguishable to anyone checking them:
+  // the bench maps doc text by docId+locator, so a second chunk from one page overwrote the
+  // first and its citation failed grounding. Merging also frees slots for other pages.
+  const groups = new Map<string, Omit<DocHit, 'title'> & { parts: { ord: number; text: string }[] }>();
+  for (const h of [...fused.values()].sort((a, b) => b.rrf - a.rrf)) {
+    const key = `${h.docId}:${h.locator.page ?? ''}:${h.locator.heading ?? ''}:${h.locator.line ?? ''}`;
+    const ord = Number(h.chunkId.split(':').pop());
+    const g = groups.get(key);
+    // At most the page's 2 best-ranked chunks: a whole page per source made the prompt ~3x
+    // longer and pushed docs-mode first-token p95 from 1.4 s to 2.7 s.
+    if (g) {
+      if (g.parts.length < CHUNKS_PER_SOURCE) g.parts.push({ ord, text: h.text });
+    }
+    else if (groups.size < env.ragTopK) groups.set(key, { ...h, parts: [{ ord, text: h.text }] });
+  }
+  const top = [...groups.values()].map(({ parts, ...h }) => ({
+    ...h,
+    text: parts.sort((a, b) => a.ord - b.ord).map((p) => p.text).join('\n')
+  }));
   const titles = new Map(
     (
       await (await db())
