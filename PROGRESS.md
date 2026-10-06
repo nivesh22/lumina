@@ -1,0 +1,79 @@
+# PROGRESS.md: where LUMINA is right now
+
+> Claude: this file is loaded at the start of every session (via CLAUDE.md). Tell your
+> teammate where the project is before starting work, and update this file in the same PR
+> whenever a step changes status. Open issues (`gh issue list`) show work in flight that is
+> not merged yet; check them too, so two people never start the same step.
+>
+> Status: ✅ done · 🔨 in progress · ⛔ blocked · ⬜ not started
+
+**Now:** Phase 1 step 1 works end to end locally; Phase 2 (gateway) in progress (#1).
+**Lead:** @nivesh22 · **Live UI:** https://lumina-hazel-one.vercel.app (no backend deployed yet)
+**Last updated:** 2026-10-05
+
+## Blockers and open decisions
+
+- Branch protection on `main` needs the repo public or GitHub Pro (lead's decision). Until then,
+  CLAUDE.md is the only thing stopping a direct push to `main`.
+
+## Known issues
+
+- Quick answers take ~4.6 s to the first token (target ≤ 2.5 s p95). Fix after the cache (step 2).
+- Source snippets sometimes quote page boilerplate instead of the relevant sentence.
+
+## Phase 0: setup
+
+| Step | Status | Owner | Notes |
+|---|---|---|---|
+| Install, `.env`, dev servers | ✅ | @nivesh22 | Each teammate needs `.env` from the lead, shared privately |
+| Atlas M0 cluster + indexes | ✅ | @nivesh22 | All 3 search indexes queryable; the M0 limit is 3, so do not add more |
+| `DESIGN.md` | ✅ | @nivesh22 | Draft; the "unsure" trade-off should be rewritten in the lead's own words |
+
+## Phase 1: agent service (`backend/agent/`)
+
+| # | Step | Status | Owner | Notes |
+|---|---|---|---|---|
+| 1 | Quick loop: `web_search` + `fetch_page`, SSE `trace → sources → token → done` | ✅ | @nivesh22 | Citation filter, caps, 502 on provider failure, run logs |
+| 2 | Search cache: in-process LRU + `searchCache` (TTL) | ⬜ | | |
+| 3 | Threads + messages; follow-ups see history | ⬜ | | Minimal `POST /threads` exists |
+| 4 | Memory: `save_memory` / `recall_memory`, `GET`/`DELETE /memory` | ⬜ | | |
+| 5 | Run log per answer | ✅ | @nivesh22 | `runs/` + `runs` collection; failed runs go in `runs/failing/` |
+| 6 | Spaces + jobs worker (upload → indexed) | ⬜ | | |
+| 7 | Hybrid retrieval (vector + text, RRF) | ⬜ | | |
+| 8 | Deep search: plan, fan-out, merge, daily cap | ⬜ | | |
+| 9 | `/stats` | ⬜ | | |
+
+## Phase 2: gateway (`backend/gateway/`)
+
+| Step | Status | Owner | Notes |
+|---|---|---|---|
+| Auth, validation, rate limit, SSE proxy, `/evals/report.json` | 🔨 | @nivesh22 | #1 |
+
+## Phase 3: check it in the UI
+
+| Step | Status | Owner |
+|---|---|---|
+| Cited answer, memory across threads, document page citation, quick vs deep | ⬜ | |
+
+## Phase 4: measure
+
+| Step | Status | Owner |
+|---|---|---|
+| `bench.mjs` exits 0 | ⬜ | |
+| `quality/check.mjs .` ≤ 1 | ⬜ | |
+| `eval/eval.mjs` six gates | ⬜ | |
+
+## Phase 5: deploy
+
+| Step | Status | Owner | Notes |
+|---|---|---|---|
+| UI on Vercel | ✅ | @nivesh22 | `npx vercel deploy --prod`; needs `VITE_API_URL` once the gateway is live |
+| Agent on Fly.io (private) | ⬜ | | |
+| Gateway on Fly.io (public) | ⬜ | | |
+
+## Phase 6: submit
+
+| Step | Status | Owner |
+|---|---|---|
+| `/fde-lumina-eval` against the deployed app, `/evals` renders | ⬜ | |
+| 60–90 s video | ⬜ | |
