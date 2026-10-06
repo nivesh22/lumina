@@ -7,7 +7,7 @@
 >
 > Status: ✅ done · 🔨 in progress · ⛔ blocked · ⬜ not started
 
-**Now:** Phases 1 (agent, steps 1–9) and 2 (gateway) are built and run locally. Next: Phase 3 checks in the UI, the Phase 4 full benchmark, then deploy (hosting not yet chosen). First-token speed is close to target (#9).
+**Now:** Phases 1–2 built; Phase 4 passes locally (gates 1–4, every SLA target). Next: deploy (hosting not yet chosen), then the graded eval on the deployed app.
 **Lead:** @nivesh22 · **Live UI:** https://lumina-hazel-one.vercel.app (no backend deployed yet)
 **Last updated:** 2026-10-05
 
@@ -18,7 +18,6 @@
 
 ## Known issues
 
-- First token, measured over 32 asks (half repeats, like the bench): median 1.8 s fresh / 0.55 s repeat, p95 2.56 s vs the 2.5 s target (#9). Re-measure on the real host.
 - Source snippets sometimes quote page boilerplate instead of the relevant sentence.
 
 ## Phase 0: setup
@@ -59,9 +58,9 @@
 
 | Step | Status | Owner |
 |---|---|---|
-| `bench.mjs` exits 0 | 🔨 | @nivesh22 | Local run: 15/16 SLA + 21/22 checks; only miss is 202 accept p95 304 ms vs 300 (Atlas ~40–100 ms from home; expect < 100 ms deployed). See #23 |
+| `bench.mjs` exits 0 | ✅ | @nivesh22 | Local, #27: every SLA target and all 22 checks. TTFT p95 1.75 s, 202 p95 279 ms, grounding 182/183, 0 errors, recall@5 1.0 |
 | `quality/check.mjs .` ≤ 1 | ✅ | @nivesh22 | 0 errors; warnings A3 (fetch runs) and P2 (cohort precedents) |
-| `eval/eval.mjs` six gates | ⬜ | |
+| `eval/eval.mjs` six gates | 🔨 | @nivesh22 | Local: gates 1–4 ✅. Gate 0 passes run directly, but eval.mjs cannot spawn npm on Windows: run the graded eval on Linux. Gate 5 is the lead's (read 2 run logs) |
 
 ## Phase 5: deploy
 
