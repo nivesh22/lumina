@@ -25,6 +25,7 @@ export const env = {
   llmInputUsdPerMtok: num(process.env.LLM_INPUT_USD_PER_MTOK, 0.15),
   llmOutputUsdPerMtok: num(process.env.LLM_OUTPUT_USD_PER_MTOK, 0.6),
   searchUsdPerCall: num(process.env.SEARCH_USD_PER_CALL, 0.008),
+  embeddingUsdPerMtok: num(process.env.EMBEDDING_USD_PER_MTOK, 0.02),
 
   searchProvider: (process.env.SEARCH_PROVIDER ?? 'tavily') as 'tavily' | 'serpapi',
   // Measured on 3 queries: basic ~1.4 s, fast ~0.8 s, ultra-fast ~0.5 s. The first-token

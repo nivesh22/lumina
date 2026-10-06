@@ -53,6 +53,7 @@ import {
 import { env } from './env.js';
 import { pingDb } from './db.js';
 import { runQuick } from './quick.js';
+import { list as listMemories, remove as removeMemory } from './memory.js';
 import { createThread, findThread, getThread, listThreads, recentHistory, saveAnswer, saveQuestion } from './threads.js';
 
 const log = pino({ level: env.logLevel });
@@ -158,9 +159,37 @@ app.get('/threads/:threadId', async (req, res, next) => {
   }
 });
 
+// ---------------------------------------------------------------- memory
+
+app.get('/memory', async (req, res, next) => {
+  try {
+    const userId = userOf(req, res);
+    if (!userId) return;
+    res.json(await listMemories(userId));
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/memory/:memoryId', async (req, res, next) => {
+  try {
+    const userId = userOf(req, res);
+    if (!userId) return;
+    if (!(await removeMemory(userId, req.params.memoryId))) {
+      res.status(404).json({ error: `no memory ${req.params.memoryId}`, status: 404 });
+      return;
+    }
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
 // ---------------------------------------------------------------- ask
 
 app.post('/threads/:threadId/ask', async (req, res, next) => {
+  // TTFT and latency are measured from here, when the request arrived, not when the loop began.
+  const startedAt = Date.now();
   try {
     const userId = userOf(req, res);
     if (!userId) return;
@@ -174,18 +203,19 @@ app.post('/threads/:threadId/ask', async (req, res, next) => {
       return;
     }
     const { threadId } = req.params;
-    const thread = await findThread(userId, threadId);
+    // Thread and history in one round trip; the history is discarded if the thread is not theirs.
+    const [thread, history] = await Promise.all([findThread(userId, threadId), recentHistory(threadId)]);
     if (!thread) {
       res.status(404).json({ error: `no thread ${threadId}`, status: 404 });
       return;
     }
-    // History first (it must not include this question), then record the question.
-    const history = await recentHistory(threadId);
-    await saveQuestion(thread, body.data.query);
+    // Recorded alongside the answer rather than before it, so it costs no time to first token.
+    const savingQuestion = saveQuestion(thread, body.data.query);
     const result = await runQuick(
-      { requestId: res.locals.requestId as string, userId, threadId, query: body.data.query, history },
+      { requestId: res.locals.requestId as string, userId, threadId, query: body.data.query, history, startedAt },
       res
     );
+    await savingQuestion;
     if (result) await saveAnswer(thread, result.text, result.sources, result.done);
   } catch (err) {
     next(err);

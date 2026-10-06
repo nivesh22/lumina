@@ -96,13 +96,13 @@ export interface Turn {
  * that copies them would cite something it never retrieved in this request.
  */
 export async function recentHistory(threadId: string): Promise<Turn[]> {
+  // Read before the current question is saved, so every row here is earlier conversation.
   const rows = await (await messages())
     .find({ threadId })
     .sort({ createdAt: -1 })
-    .limit(HISTORY_MESSAGES + 1)
+    .limit(HISTORY_MESSAGES)
     .toArray();
   return rows
-    .slice(1) // the newest row is the question being answered now
     .reverse()
     .map((m) => ({
       role: m.role,
