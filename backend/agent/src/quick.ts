@@ -21,6 +21,7 @@ import { bestSnippet, excerpt } from './passages.js';
 import { writeRunLog } from './runlog.js';
 import { recordRequest } from './stats.js';
 import { CitationFilter, errorText, round6 } from './citations.js';
+import { linked, withTimeout } from './timeout.js';
 import { searchQueryFor, type Turn } from './threads.js';
 import { recall, save } from './memory.js';
 import { citeLabel, searchDocuments, type DocHit } from './rag.js';
@@ -147,6 +148,9 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
   async function tool<T>(name: ToolName, input: Record<string, unknown>, reason: string, fn: () => Promise<T>) {
     const t0 = Date.now();
     const n = ++step;
+    // Recorded at the start, so a step still running when the answer finishes (a page the
+    // read stage abandoned) is in the run log as what it is, not a hole.
+    toolCalls[n - 1] = { name, ok: false, error: 'still running when the answer finished' };
     try {
       const value = await fn();
       const ms = Date.now() - t0;
@@ -178,10 +182,15 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
 
   async function read(url: string, reason: string, giveUp?: AbortSignal): Promise<ReadPage | null> {
     seenUrls.add(url);
-    const signal = giveUp ? AbortSignal.any([abort.signal, giveUp]) : abort.signal;
-    const r = await tool('fetch_page', { url }, reason, () => fetchPageCached(url, signal, FETCH_TIMEOUT_MS));
+    const signal = giveUp ? linked(abort.signal, giveUp) : abort.signal;
+    // withTimeout guarantees this settles even if the fetch ignores its abort (see timeout.ts).
+    const r = await tool('fetch_page', { url }, reason, () =>
+      withTimeout(fetchPageCached(url, signal, FETCH_TIMEOUT_MS), FETCH_TIMEOUT_MS + 1000, `timed out after ${FETCH_TIMEOUT_MS} ms`)
+    );
     if (r.ok && r.value.cached) r.trace.reason = `${reason} · page cache hit`;
-    send('trace', r.trace);
+    // A read abandoned by the read stage can land after the sources went out; its step is in
+    // the run log, but a trace event after the answer started would break the stream order.
+    if (!sources) send('trace', r.trace);
     return r.ok ? { ...r.value.page, snippet: bestSnippet(r.value.page.text, ask.query) } : null;
   }
 
@@ -198,9 +207,13 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
     const t0 = Date.now();
     const giveUp = new AbortController();
     let ready = 0;
+    // Each read records its own result as it lands, so the answer can go ahead with what is
+    // in without awaiting a straggler (undefined = still loading).
+    const got: (ReadPage | null | undefined)[] = urls.map(() => undefined);
     const reads = Promise.all(
-      urls.map((u) =>
+      urls.map((u, i) =>
         read(u, reason, giveUp.signal).then((p) => {
+          got[i] = p;
           if (p) ready++;
           return p;
         })
@@ -210,7 +223,14 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
     const enough = new Promise<void>((resolve) => {
       const check = () => {
         const ms = Date.now() - t0;
-        if (ready >= READY_ENOUGH || (ready >= READY_SOME && ms >= READY_SOME_MS) || (ready >= 1 && ms >= READY_ONE_MS)) {
+        // The last clause is the hard stop: with no page ready, still stop waiting at the
+        // fetch timeout. Without it, one fetch that never settled hung an answer for 5 min.
+        if (
+          ready >= READY_ENOUGH ||
+          (ready >= READY_SOME && ms >= READY_SOME_MS) ||
+          (ready >= 1 && ms >= READY_ONE_MS) ||
+          ms >= FETCH_TIMEOUT_MS + 500
+        ) {
           resolve();
         } else timer = setTimeout(check, 25);
       };
@@ -218,11 +238,15 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
     });
     await Promise.race([reads, enough]);
     clearTimeout(timer);
-    const abandoned = urls.filter((u) => !pages.some((p) => p.url === u));
     giveUp.abort(new Error(`abandoned: still loading after ${Date.now() - t0} ms; answering from the pages already read`));
-    for (const p of await reads) if (p) pages.push(p);
+    // Aborted reads settle within a tick; give them a moment to be traced, but never wait
+    // on one that ignores the abort.
+    await Promise.race([reads, new Promise((r) => setTimeout(r, 150))]);
+    for (const p of got) if (p) pages.push(p);
     // Let the slow ones finish off the request path, so a repeat of this question has them.
-    for (const u of abandoned) if (!pages.some((p) => p.url === u)) warmPage(u);
+    urls.forEach((u, i) => {
+      if (!got[i]) warmPage(u);
+    });
   }
 
   async function runModelTool(c: { name: string; args: string }): Promise<string> {
@@ -289,7 +313,7 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
           { query: plan.query, spaceId: ask.spaceId },
           ask.mode === 'docs' ? 'mode=docs: answer from this Space' : "mode=auto: check the Space's documents",
           async () => {
-            const r = await searchDocuments(ask.spaceId!, plan.query, abort.signal);
+            const r = await withTimeout(searchDocuments(ask.spaceId!, plan.query, abort.signal), 15_000, 'document search timed out after 15 s');
             embedTokens += r.embedTokens;
             return r;
           }
@@ -574,4 +598,4 @@ function toDocSource(h: DocHit, n: number): Source {
 }
 
 /** Fetch into the page cache in the background; the answer never waits on this. */
-const warmPage = (url: string) => void fetchPageCached(url, AbortSignal.timeout(FETCH_TIMEOUT_MS), FETCH_TIMEOUT_MS).catch(() => undefined);
+const warmPage = (url: string) => void fetchPageCached(url, new AbortController().signal, FETCH_TIMEOUT_MS).catch(() => undefined);

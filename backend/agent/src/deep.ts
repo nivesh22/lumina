@@ -25,6 +25,7 @@ import { embeddingCostUsd } from './embed.js';
 import { writeRunLog } from './runlog.js';
 import { recordRequest } from './stats.js';
 import { CitationFilter, errorText, round6 } from './citations.js';
+import { linked, withTimeout } from './timeout.js';
 import type { Turn } from './threads.js';
 import type { QuickResult } from './quick.js';
 
@@ -116,6 +117,9 @@ export async function runDeep(ask: DeepAsk, res: Response): Promise<DeepResult |
   async function tool<T>(name: ToolName, input: Record<string, unknown>, reason: string, sub: number | undefined, fn: () => Promise<T>) {
     const t0 = Date.now();
     const n = ++step;
+    // Recorded at the start, so a step still running when the answer finishes (a page the
+    // read stage abandoned) is in the run log as what it is, not a hole.
+    toolCalls[n - 1] = { name, ok: false, error: 'still running when the answer finished' };
     try {
       const value = await fn();
       const ms = Date.now() - t0;
@@ -134,13 +138,13 @@ export async function runDeep(ask: DeepAsk, res: Response): Promise<DeepResult |
   /** Research one sub-question: its own search, then pages nobody else has read yet. */
   async function research(sq: SubQuestion, pagesBudget: number, giveUp: AbortSignal): Promise<Finding> {
     const finding: Finding = { sub: sq.i, pages: [], docs: [] };
-    const signal = AbortSignal.any([abort.signal, giveUp]);
+    const signal = linked(abort.signal, giveUp);
     const wantWeb = ask.mode !== 'docs';
     const wantDocs = ask.spaceId !== undefined && ask.mode !== 'web';
 
     const docsJob = wantDocs
       ? tool('search_documents', { query: sq.question, spaceId: ask.spaceId }, `sub-question ${sq.i}: check the Space`, sq.i, async () => {
-          const r = await searchDocuments(ask.spaceId!, sq.question, signal);
+          const r = await withTimeout(searchDocuments(ask.spaceId!, sq.question, signal), 15_000, 'document search timed out after 15 s');
           embedTokens += r.embedTokens;
           return r;
         }).then((r) => {
@@ -177,7 +181,11 @@ export async function runDeep(ask: DeepAsk, res: Response): Promise<DeepResult |
           const reads = await Promise.all(
             urls.map(async (url) => {
               const r = await tool('fetch_page', { url }, `sub-question ${sq.i}: read this result`, sq.i, () =>
-                fetchPageCached(url, AbortSignal.any([signal, stopWaiting.signal]), FETCH_TIMEOUT_MS)
+                withTimeout(
+                  fetchPageCached(url, linked(signal, stopWaiting.signal), FETCH_TIMEOUT_MS),
+                  FETCH_TIMEOUT_MS + 1000,
+                  `timed out after ${FETCH_TIMEOUT_MS} ms`
+                )
               );
               if (r.ok && r.value.cached) r.trace.reason = `${r.trace.reason} · page cache hit`;
               send('trace', r.trace);

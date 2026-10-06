@@ -13,7 +13,14 @@ const log = pino({ level: env.logLevel });
  * Validated against the contract first, so a malformed log fails here and not in a gate.
  */
 export async function writeRunLog(run: RunLog, meta: Omit<RunDoc, keyof RunLog | 'createdAt'>): Promise<void> {
-  const body = RunLog.parse(run);
+  // A run log that fails validation is a bug to see in the logs, never a reason to break the
+  // answer it describes: this runs before the stream is closed.
+  const parsed = RunLog.safeParse(run);
+  if (!parsed.success) {
+    log.error({ requestId: meta.requestId, issues: parsed.error.issues }, 'run log failed validation; not written');
+    return;
+  }
+  const body = parsed.data;
   const file = writeFile(join(env.runsDir, `${meta.requestId}.json`), JSON.stringify(body, null, 2));
   const doc = (async () => {
     const d = await db();
