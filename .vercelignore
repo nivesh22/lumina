@@ -1,0 +1,9 @@
+# Never upload secrets or local state to Vercel. Only the UI is deployed there.
+.env
+.env.*
+!.env.example
+node_modules
+runs
+reports
+web/dist
+dist
