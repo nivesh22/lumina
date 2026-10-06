@@ -39,6 +39,7 @@
 import express from 'express';
 import pino from 'pino';
 import { mkdirSync } from 'node:fs';
+import { timingSafeEqual } from 'node:crypto';
 import {
   AskBody,
   COLLECTIONS,
@@ -88,6 +89,19 @@ app.use((req, res, next) => {
   res.locals.requestId = requestId;
   res.set(REQUEST_HEADER, requestId);
   next();
+});
+
+/**
+ * Only the gateway may call the agent (DESIGN.md, Q3). Private networking is the real wall;
+ * this is the second one, and the one that still holds on a laptop or a misconfigured
+ * network. Unset GATEWAY_SECRET (local dev) means no check. /health stays open for probes.
+ */
+const secret = Buffer.from(env.gatewaySecret);
+app.use((req, res, next) => {
+  if (!secret.length || req.path === '/health') return next();
+  const given = Buffer.from(req.header('x-gateway-secret') ?? '');
+  if (given.length === secret.length && timingSafeEqual(given, secret)) return next();
+  res.status(403).json({ error: 'the agent service only accepts calls from the gateway', status: 403 });
 });
 
 /** X-User-Id or 401. The gateway checks it too; the agent does not trust that it did. */

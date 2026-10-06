@@ -18,6 +18,10 @@ export const env = {
     .map((s) => s.trim())
     .filter(Boolean),
   rateLimitPerMinute: num(process.env.RATE_LIMIT_PER_MINUTE, 30),
+  /** Sent to the agent on every call so it can refuse anyone else (DESIGN.md, Responsibilities). */
+  gatewaySecret: process.env.GATEWAY_SECRET ?? '',
+  /** What /evals/report.json serves: the eval skill's output, never hand-edited. */
+  reportPath: resolve(process.cwd(), process.env.REPORT_PATH ?? '../../reports/report.json'),
   logLevel: process.env.LOG_LEVEL ?? 'info',
   /** Serve the built UI from the gateway in production so one host serves / and /evals. */
   webDist: resolve(process.cwd(), '../../web/dist')
