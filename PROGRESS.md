@@ -59,8 +59,8 @@
 
 | Step | Status | Owner |
 |---|---|---|
-| `bench.mjs` exits 0 | ⬜ | |
-| `quality/check.mjs .` ≤ 1 | ⬜ | |
+| `bench.mjs` exits 0 | 🔨 | @nivesh22 | Local run: 15/16 SLA + 21/22 checks; only miss is 202 accept p95 304 ms vs 300 (Atlas ~40–100 ms from home; expect < 100 ms deployed). See #23 |
+| `quality/check.mjs .` ≤ 1 | ✅ | @nivesh22 | 0 errors; warnings A3 (fetch runs) and P2 (cohort precedents) |
 | `eval/eval.mjs` six gates | ⬜ | |
 
 ## Phase 5: deploy
