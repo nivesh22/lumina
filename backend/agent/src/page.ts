@@ -1,7 +1,7 @@
-import { JSDOM, VirtualConsole } from 'jsdom';
-import { Readability } from '@mozilla/readability';
 import { Lru } from './lru.js';
 import { deadline } from './timeout.js';
+import { parseInWorker } from './parsepool.js';
+import { tidy } from './readable.js';
 
 export interface Page {
   url: string;
@@ -78,25 +78,7 @@ export async function fetchPage(url: string, signal: AbortSignal, timeoutMs: num
 
   if (/text\/plain/i.test(type)) return { url, title: url, text: tidy(raw) };
 
-  const dom = new JSDOM(raw, { url, virtualConsole: new VirtualConsole() });
-  try {
-    const doc = dom.window.document;
-    // Readability flattens block elements into one string; mark paragraph ends first so
-    // passages stay inside one element, which is how the bench's tag-stripped copy reads.
-    for (const el of doc.querySelectorAll('p, li, h1, h2, h3, h4, td, pre, blockquote')) el.append('\n');
-    const article = new Readability(doc).parse();
-    const text = tidy(article?.textContent ?? '');
-    if (text.length < 200) throw new Error('page had no readable text');
-    return { url, title: article?.title?.trim() || doc.title.trim() || url, text };
-  } finally {
-    dom.window.close();
-  }
+  // Parsing is 100–800 ms of CPU per page, so it happens on a worker thread (parsepool.ts).
+  const { title, text } = await parseInWorker(raw, url);
+  return { url, title, text };
 }
-
-const tidy = (s: string) =>
-  s
-    .replace(/[ \t\u00a0]+/g, ' ')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .join('\n');
