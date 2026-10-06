@@ -7,7 +7,7 @@
 >
 > Status: ✅ done · 🔨 in progress · ⛔ blocked · ⬜ not started
 
-**Now:** Phase 1 steps 1–7 and the Phase 2 gateway are done and run locally; Phase 1 is complete (steps 1–9). Next: Phase 3 checks in the UI, Phase 4 full benchmark, then deploy. First-token speed is close to target (#9).
+**Now:** Phases 1 (agent, steps 1–9) and 2 (gateway) are built and run locally. Next: Phase 3 checks in the UI, the Phase 4 full benchmark, then deploy (hosting not yet chosen). First-token speed is close to target (#9).
 **Lead:** @nivesh22 · **Live UI:** https://lumina-hazel-one.vercel.app (no backend deployed yet)
 **Last updated:** 2026-10-05
 
