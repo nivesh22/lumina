@@ -1,5 +1,6 @@
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { Readability } from '@mozilla/readability';
+import { Lru } from './lru.js';
 
 export interface Page {
   url: string;
@@ -9,6 +10,36 @@ export interface Page {
 }
 
 const MAX_HTML_CHARS = 2_000_000;
+const PAGE_TTL_MS = 30 * 60_000;
+const FAILURE_TTL_MS = 10 * 60_000;
+
+/**
+ * Pages read in the last 30 minutes, and failures in the last 10, so a repeated question
+ * does not wait on the network again, and a site that just refused us is not asked again
+ * straight away. Pure cache: losing it costs only time.
+ */
+const pages = new Lru<Page | { error: string }>(300);
+
+export async function fetchPageCached(
+  url: string,
+  signal: AbortSignal,
+  timeoutMs: number
+): Promise<{ page: Page; cached: boolean }> {
+  const hit = pages.get(url);
+  if (hit && 'error' in hit) throw new Error(`${hit.error} (remembered)`);
+  if (hit) return { page: hit, cached: true };
+  try {
+    const page = await fetchPage(url, signal, timeoutMs);
+    pages.set(url, page, Date.now() + PAGE_TTL_MS);
+    return { page, cached: false };
+  } catch (err) {
+    // Remember a refusal (403, no readable text), not our own abort or a timeout.
+    if (!signal.aborted && !(err instanceof Error && /abort|timeout/i.test(err.name + err.message))) {
+      pages.set(url, { error: (err as Error).message }, Date.now() + FAILURE_TTL_MS);
+    }
+    throw err;
+  }
+}
 
 /**
  * Fetch and read a page the same way the bench will re-fetch it to check a snippet: a

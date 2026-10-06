@@ -27,6 +27,9 @@ export const env = {
   searchUsdPerCall: num(process.env.SEARCH_USD_PER_CALL, 0.008),
 
   searchProvider: (process.env.SEARCH_PROVIDER ?? 'tavily') as 'tavily' | 'serpapi',
+  // Measured on 3 queries: basic ~1.4 s, fast ~0.8 s, ultra-fast ~0.5 s. The first-token
+  // budget is 2.5 s, and the search is the first thing on that clock.
+  tavilySearchDepth: process.env.TAVILY_SEARCH_DEPTH ?? 'fast',
   searchCacheTtlSeconds: num(process.env.SEARCH_CACHE_TTL_SECONDS, 21600),
 
   embeddingModel: process.env.EMBEDDING_MODEL ?? 'text-embedding-3-small',

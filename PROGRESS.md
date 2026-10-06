@@ -7,7 +7,7 @@
 >
 > Status: ✅ done · 🔨 in progress · ⛔ blocked · ⬜ not started
 
-**Now:** Phase 1 steps 1, 2 and 5 and the Phase 2 gateway are done and run locally; next is first-token speed, then step 3 (threads).
+**Now:** Phase 1 steps 1, 2 and 5 and the Phase 2 gateway are done and run locally; first-token speed is close to target (#9); next is step 3 (threads).
 **Lead:** @nivesh22 · **Live UI:** https://lumina-hazel-one.vercel.app (no backend deployed yet)
 **Last updated:** 2026-10-05
 
@@ -18,7 +18,7 @@
 
 ## Known issues
 
-- Quick answers take ~5.3 s to the first token cold and ~2.9 s on a cache hit (target ≤ 2.5 s p95). Next up.
+- First token, measured over 32 asks (half repeats, like the bench): median 1.8 s fresh / 0.55 s repeat, p95 2.56 s vs the 2.5 s target (#9). Re-measure on the real host.
 - Source snippets sometimes quote page boilerplate instead of the relevant sentence.
 
 ## Phase 0: setup

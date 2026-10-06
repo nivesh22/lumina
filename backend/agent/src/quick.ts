@@ -15,15 +15,23 @@ import { env } from './env.js';
 import { llm, llmCostUsd } from './llm.js';
 import { type SearchResult } from './search.js';
 import { cachedSearch } from './cache.js';
-import { fetchPage, type Page } from './page.js';
+import { fetchPageCached, type Page } from './page.js';
 import { bestSnippet, excerpt } from './passages.js';
 import { writeRunLog } from './runlog.js';
 
 const log = pino({ level: env.logLevel });
 
-const FETCH_FIRST = 4;
-const FETCH_MORE = 3;
+// Read 5 at once: about half of pages refuse or time out, and waiting on a second round
+// costs more than reading one extra page in parallel. 1 search + 5 + 2 stays within 8 calls.
+const FETCH_FIRST = 5;
+const FETCH_MORE = 2;
 const FETCH_TIMEOUT_MS = 3500;
+// When to stop waiting for pages and start answering (TTFT budget 2.5 s, search ~0.8 s):
+// 3 pages in, or 2 pages after 600 ms, or 1 page after 1.4 s. With none, wait for the timeout.
+const READY_ENOUGH = 3;
+const READY_SOME = 2;
+const READY_SOME_MS = 600;
+const READY_ONE_MS = 1400;
 
 export interface QuickAsk {
   requestId: string;
@@ -61,6 +69,8 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
   let tokensIn = 0;
   let tokensOut = 0;
   let ttftMs: number | null = null;
+  // Where the first-token time goes, for the answer log line.
+  const timing = { searchMs: 0, readMs: 0, llmFirstTokenMs: 0 };
   let terminated: Terminated = 'done';
   let capped = false;
   let streaming = false;
@@ -134,20 +144,53 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
     return { ...r, value: r.value.results };
   }
 
-  async function read(url: string, reason: string): Promise<ReadPage | null> {
+  async function read(url: string, reason: string, giveUp?: AbortSignal): Promise<ReadPage | null> {
     seenUrls.add(url);
-    const r = await tool('fetch_page', { url }, reason, () => fetchPage(url, abort.signal, FETCH_TIMEOUT_MS));
+    const signal = giveUp ? AbortSignal.any([abort.signal, giveUp]) : abort.signal;
+    const r = await tool('fetch_page', { url }, reason, () => fetchPageCached(url, signal, FETCH_TIMEOUT_MS));
+    if (r.ok && r.value.cached) r.trace.reason = `${reason} · page cache hit`;
     send('trace', r.trace);
-    return r.ok ? { ...r.value, snippet: bestSnippet(r.value.text, ask.query) } : null;
+    return r.ok ? { ...r.value.page, snippet: bestSnippet(r.value.page.text, ask.query) } : null;
   }
 
-  /** Read the next `n` unread results in parallel; numbering follows search rank, not finish order. */
+  /**
+   * Read the next `n` unread results in parallel; numbering follows search rank, not
+   * finish order. The answer does not wait for the slowest page: once enough pages are in
+   * (see READY_*), the rest are abandoned, each as a failed trace step that says why.
+   */
   async function readNext(n: number, reason: string) {
     const urls = results
       .map((r) => r.url)
       .filter((u) => !seenUrls.has(u) && !/\.pdf($|\?)/i.test(u))
       .slice(0, Math.max(0, Math.min(n, env.maxToolCalls - toolCalls.length)));
-    for (const p of await Promise.all(urls.map((u) => read(u, reason)))) if (p) pages.push(p);
+    const t0 = Date.now();
+    const giveUp = new AbortController();
+    let ready = 0;
+    const reads = Promise.all(
+      urls.map((u) =>
+        read(u, reason, giveUp.signal).then((p) => {
+          if (p) ready++;
+          return p;
+        })
+      )
+    );
+    let timer: NodeJS.Timeout | undefined;
+    const enough = new Promise<void>((resolve) => {
+      const check = () => {
+        const ms = Date.now() - t0;
+        if (ready >= READY_ENOUGH || (ready >= READY_SOME && ms >= READY_SOME_MS) || (ready >= 1 && ms >= READY_ONE_MS)) {
+          resolve();
+        } else timer = setTimeout(check, 25);
+      };
+      check();
+    });
+    await Promise.race([reads, enough]);
+    clearTimeout(timer);
+    const abandoned = urls.filter((u) => !pages.some((p) => p.url === u));
+    giveUp.abort(new Error(`abandoned: still loading after ${Date.now() - t0} ms; answering from the pages already read`));
+    for (const p of await reads) if (p) pages.push(p);
+    // Let the slow ones finish off the request path, so a repeat of this question has them.
+    for (const u of abandoned) if (!pages.some((p) => p.url === u)) warmPage(u);
   }
 
   async function runModelTool(c: { name: string; args: string }): Promise<string> {
@@ -185,13 +228,16 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
     // with a status line, not a 200 that later says "error".
     const first = await search(ask.query, 'every quick answer starts from a search for the question as asked');
     if (!first.ok) throw new Error(`search provider failed: ${first.error}`);
+    timing.searchMs = Date.now() - started;
     startStream();
     send('trace', first.trace);
+    const readStart = Date.now();
 
     await readNext(FETCH_FIRST, 'read the top results; answers come from page text, not search snippets');
-    if (pages.length < 2 && !atCap()) {
-      await readNext(FETCH_MORE, `only ${pages.length} of the top pages were readable, so read the next results`);
+    if (pages.length === 0 && !atCap()) {
+      await readNext(FETCH_MORE, 'none of the top pages were readable, so read the next results');
     }
+    timing.readMs = Date.now() - readStart;
 
     const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
       { role: 'system', content: systemPrompt() },
@@ -202,6 +248,7 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
       const allowTools = !atCap();
       // A later turn without tools means the model asked for more than the cap allows.
       if (turn > 0 && !allowTools) capped = true;
+      const llmStart = Date.now();
       const stream = await llm().chat.completions.create(
         {
           model: env.llmModel,
@@ -229,6 +276,7 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
           calls.set(tc.index, c);
         }
         if (delta?.content) {
+          if (!sources) timing.llmFirstTokenMs = Date.now() - llmStart;
           ensureSources();
           emit(filter.push(delta.content));
         }
@@ -307,7 +355,8 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
       costUsd,
       searchCached,
       ttftMs,
-      latencyMs
+      latencyMs,
+      ...timing
     },
     'answer'
   );
@@ -400,6 +449,9 @@ class CitationFilter {
     return rest;
   }
 }
+
+/** Fetch into the page cache in the background; the answer never waits on this. */
+const warmPage = (url: string) => void fetchPageCached(url, AbortSignal.timeout(FETCH_TIMEOUT_MS), FETCH_TIMEOUT_MS).catch(() => undefined);
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err)) || 'unknown error';
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
