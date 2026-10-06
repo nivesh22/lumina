@@ -107,3 +107,39 @@ The PR updates itself. Reply to the review comment saying what changed
 A merge conflict, a failed push, or a check you cannot fix: stop, explain in plain language
 what happened and what the options are, and let the teammate decide. If they are unsure, the
 default is to leave a comment on the PR or issue for the lead.
+
+---
+
+## What the professor provided vs. what the team built
+
+**Never assume the code on `main` is what the professor gave.** `main` is the starter kit plus
+everything the team has added since, and its first commit mixes the two, so history alone
+cannot tell them apart. The starter kit, exactly as provided, lives on its own:
+
+- branch **`starter-kit`** and tag **`starter-kit-81dd73d`**: the folder
+  `modules/Module_1_Agent_Foundations_Harness_System_Design/Assignment_1_Lumina` of
+  `hamzafarooq/multi-agent-course` at commit `81dd73d`, unmodified.
+
+Use it whenever you need to know where code came from:
+
+```bash
+git fetch origin starter-kit
+git diff --stat starter-kit main            # every file the team has changed or added
+git diff starter-kit main -- <path>         # what changed in one file
+git show starter-kit:<path>                 # a file exactly as the professor provided it
+```
+
+A file that is not in `starter-kit` was written by the team. A file that is in both may have
+been changed: diff it before describing it as "provided" or "ours". When a teammate asks what
+the professor gave or what has been built, answer from these commands, not from memory.
+
+**Red-line check before every PR.** The provided folders must stay identical to the starter.
+This must print nothing; if it prints anything, undo those changes before opening the PR:
+
+```bash
+git diff --stat starter-kit -- web packages/contract benchmark eval quality scripts
+```
+
+**Never commit to `starter-kit`, and never move its tag.** If the professor publishes an
+update to the starter kit, that is the lead's job: they refresh the branch from the course repo
+and open a PR that merges the update into `main`.

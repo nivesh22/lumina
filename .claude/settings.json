@@ -2,6 +2,9 @@
   "permissions": {
     "deny": [
       "Bash(git push origin main:*)",
+      "Bash(git push origin starter-kit:*)",
+      "Bash(git push origin --tags:*)",
+      "Bash(git tag -f:*)",
       "Bash(git push origin HEAD:main:*)",
       "Bash(git push --force:*)",
       "Bash(git push -f:*)",
