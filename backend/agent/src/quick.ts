@@ -19,6 +19,7 @@ import { cachedSearch } from './cache.js';
 import { fetchPageCached, type Page } from './page.js';
 import { bestSnippet, excerpt } from './passages.js';
 import { writeRunLog } from './runlog.js';
+import { recordRequest } from './stats.js';
 import { searchQueryFor, type Turn } from './threads.js';
 import { recall, save } from './memory.js';
 import { citeLabel, searchDocuments, type DocHit } from './rag.js';
@@ -455,7 +456,6 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
       });
       send('done', finished);
     }
-    if (!res.writableEnded) res.end();
   }
 
   log.info(
@@ -472,10 +472,30 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
     },
     'answer'
   );
-  await writeRunLog(
-    { tokens: tokensIn + tokensOut, wallClockSec: latencyMs / 1000, costUsd, terminated, depth: 'quick', toolCalls },
-    { requestId: ask.requestId, userId: ask.userId, threadId: ask.threadId, query: ask.query }
-  );
+  // Both records are written before the stream closes, so a client that reads /stats or
+  // the run logs the moment its answer ends always finds this answer there.
+  await Promise.all([
+    writeRunLog(
+      { tokens: tokensIn + tokensOut, wallClockSec: latencyMs / 1000, costUsd, terminated, depth: 'quick', toolCalls },
+      { requestId: ask.requestId, userId: ask.userId, threadId: ask.threadId, query: ask.query }
+    ),
+    recordRequest({
+      requestId: ask.requestId,
+      userId: ask.userId,
+      route: '/threads/:threadId/ask',
+      status: terminated === 'error' ? 502 : 200,
+      ms: latencyMs,
+      tokensIn,
+      tokensOut,
+      costUsd,
+      toolCalls: toolCalls.length,
+      terminated,
+      depth: 'quick',
+      ...(ttftMs !== null ? { ttftMs } : {}),
+      searchCached
+    })
+  ]);
+  if (streaming && !res.writableEnded) res.end();
   return finished && sources ? { text: answer, sources, done: finished } : null;
 }
 
