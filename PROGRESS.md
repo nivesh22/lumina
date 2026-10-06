@@ -7,7 +7,7 @@
 >
 > Status: ✅ done · 🔨 in progress · ⛔ blocked · ⬜ not started
 
-**Now:** Phase 1 step 1 works end to end locally; Phase 2 (gateway) in progress (#1).
+**Now:** Phase 1 steps 1, 2 and 5 and the Phase 2 gateway are done and run locally; next is first-token speed, then step 3 (threads).
 **Lead:** @nivesh22 · **Live UI:** https://lumina-hazel-one.vercel.app (no backend deployed yet)
 **Last updated:** 2026-10-05
 
@@ -18,7 +18,7 @@
 
 ## Known issues
 
-- Quick answers take ~4.6 s to the first token (target ≤ 2.5 s p95). Fix after the cache (step 2).
+- Quick answers take ~5.3 s to the first token cold and ~2.9 s on a cache hit (target ≤ 2.5 s p95). Next up.
 - Source snippets sometimes quote page boilerplate instead of the relevant sentence.
 
 ## Phase 0: setup
@@ -34,7 +34,7 @@
 | # | Step | Status | Owner | Notes |
 |---|---|---|---|---|
 | 1 | Quick loop: `web_search` + `fetch_page`, SSE `trace → sources → token → done` | ✅ | @nivesh22 | Citation filter, caps, 502 on provider failure, run logs |
-| 2 | Search cache: in-process LRU + `searchCache` (TTL) | ⬜ | | |
+| 2 | Search cache: in-process LRU + `searchCache` (TTL) | ✅ | @nivesh22 | #7; time-sensitive queries bypass it; Mongo down → live search |
 | 3 | Threads + messages; follow-ups see history | ⬜ | | Minimal `POST /threads` exists |
 | 4 | Memory: `save_memory` / `recall_memory`, `GET`/`DELETE /memory` | ⬜ | | |
 | 5 | Run log per answer | ✅ | @nivesh22 | `runs/` + `runs` collection; failed runs go in `runs/failing/` |
@@ -47,7 +47,7 @@
 
 | Step | Status | Owner | Notes |
 |---|---|---|---|
-| Auth, validation, rate limit, SSE proxy, `/evals/report.json` | 🔨 | @nivesh22 | #1 |
+| Auth, validation, rate limit, SSE proxy, `/evals/report.json` | ✅ | @nivesh22 | #1; rate limit covers ask + upload only, so polling and the bench are unaffected |
 
 ## Phase 3: check it in the UI
 

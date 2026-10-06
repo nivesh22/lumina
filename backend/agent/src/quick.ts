@@ -13,7 +13,8 @@ import {
 } from '@lumina/contract';
 import { env } from './env.js';
 import { llm, llmCostUsd } from './llm.js';
-import { webSearch, type SearchResult } from './search.js';
+import { type SearchResult } from './search.js';
+import { cachedSearch } from './cache.js';
 import { fetchPage, type Page } from './page.js';
 import { bestSnippet, excerpt } from './passages.js';
 import { writeRunLog } from './runlog.js';
@@ -55,6 +56,8 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
   let sources: Source[] | null = null;
   let step = 0;
   let searches = 0;
+  let searchHits = 0;
+  let liveSearches = 0;
   let tokensIn = 0;
   let tokensOut = 0;
   let ttftMs: number | null = null;
@@ -117,9 +120,18 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
 
   async function search(query: string, reason: string) {
     searches++;
-    const r = await tool('web_search', { query }, reason, () => webSearch(query, abort.signal));
-    if (r.ok) for (const x of r.value) if (!results.some((y) => y.url === x.url)) results.push(x);
-    return r;
+    const r = await tool('web_search', { query }, reason, () => cachedSearch(query, abort.signal));
+    if (!r.ok) return r;
+    // Say in the trace where the results came from, and why the cache was skipped if it was.
+    if (r.value.cached) {
+      searchHits++;
+      r.trace.reason = `${reason} · cache hit (${r.value.cached})`;
+    } else {
+      liveSearches++;
+      if (r.value.bypass) r.trace.reason = `${reason} · cache skipped: ${r.value.bypass}`;
+    }
+    for (const x of r.value.results) if (!results.some((y) => y.url === x.url)) results.push(x);
+    return { ...r, value: r.value.results };
   }
 
   async function read(url: string, reason: string): Promise<ReadPage | null> {
@@ -262,7 +274,10 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
   }
 
   const latencyMs = Date.now() - started;
-  const costUsd = round6(llmCostUsd(tokensIn, tokensOut) + searches * env.searchUsdPerCall);
+  // A cache hit costs nothing; only live provider calls are billed.
+  const costUsd = round6(llmCostUsd(tokensIn, tokensOut) + liveSearches * env.searchUsdPerCall);
+  // True only when every search in this request was a hit (and there was at least one).
+  const searchCached = searches > 0 && searchHits === searches;
   if (streaming) {
     if (terminated !== 'error') {
       send(
@@ -274,7 +289,7 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
           model: env.llmModel,
           tokens: { in: tokensIn, out: tokensOut },
           costUsd,
-          searchCached: false,
+          searchCached,
           terminated,
           depth: 'quick'
         })
@@ -290,7 +305,7 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
       terminated,
       tokens: tokensIn + tokensOut,
       costUsd,
-      searchCached: false,
+      searchCached,
       ttftMs,
       latencyMs
     },
