@@ -4,29 +4,9 @@ import { COLLECTIONS, type SearchCacheDoc } from '@lumina/contract';
 import { env } from './env.js';
 import { db } from './db.js';
 import { webSearch, type SearchResult } from './search.js';
+import { Lru } from './lru.js';
 
 const log = pino({ level: env.logLevel });
-
-/** A small LRU: a Map keeps insertion order, so re-inserting on read makes the first key the oldest. */
-class Lru<V> {
-  private readonly map = new Map<string, { value: V; expiresAt: number }>();
-  constructor(private readonly max: number) {}
-
-  get(key: string, now = Date.now()): V | undefined {
-    const hit = this.map.get(key);
-    if (!hit) return undefined;
-    this.map.delete(key);
-    if (hit.expiresAt <= now) return undefined;
-    this.map.set(key, hit);
-    return hit.value;
-  }
-
-  set(key: string, value: V, expiresAt: number): void {
-    this.map.delete(key);
-    this.map.set(key, { value, expiresAt });
-    if (this.map.size > this.max) this.map.delete(this.map.keys().next().value as string);
-  }
-}
 
 const memory = new Lru<SearchResult[]>(500);
 

@@ -22,7 +22,7 @@ async function tavily(query: string, signal: AbortSignal): Promise<SearchResult[
   const res = await fetch('https://api.tavily.com/search', {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${secrets.tavily}` },
-    body: JSON.stringify({ query, max_results: 8, search_depth: 'basic' }),
+    body: JSON.stringify({ query, max_results: 8, search_depth: env.tavilySearchDepth }),
     signal
   });
   if (!res.ok) throw new Error(`tavily ${res.status}: ${(await res.text()).slice(0, 200)}`);
