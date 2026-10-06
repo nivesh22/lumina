@@ -55,9 +55,15 @@ export async function fetchPage(url: string, signal: AbortSignal, timeoutMs: num
     },
     signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
   });
-  if (!res.ok) throw new Error(`${res.status} from ${new URL(url).hostname}`);
+  // A body we will not read is cancelled, not abandoned: an unread body keeps the socket (and
+  // a big PDF's download) going, and its timeout later fires on a stream nobody is reading.
+  const refuse = async (reason: string): Promise<never> => {
+    await res.body?.cancel().catch(() => undefined);
+    throw new Error(reason);
+  };
+  if (!res.ok) return refuse(`${res.status} from ${new URL(url).hostname}`);
   const type = res.headers.get('content-type') ?? '';
-  if (!/html|text\/plain/i.test(type)) throw new Error(`unsupported content-type ${type.split(';')[0] || 'unknown'}`);
+  if (!/html|text\/plain/i.test(type)) return refuse(`unsupported content-type ${type.split(';')[0] || 'unknown'}`);
   const raw = (await res.text()).slice(0, MAX_HTML_CHARS);
 
   if (/text\/plain/i.test(type)) return { url, title: url, text: tidy(raw) };

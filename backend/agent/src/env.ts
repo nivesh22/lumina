@@ -13,6 +13,8 @@ export const env = {
   port: num(process.env.PORT_AGENT ?? process.env.PORT, 8000),
   mongoUri: process.env.MONGODB_URI ?? '',
   mongoDb: process.env.MONGODB_DB ?? 'lumina',
+  /** The longest any one database operation may take. Longer than a big insertMany or GridFS read, far shorter than "forever". */
+  mongoTimeoutMs: num(process.env.MONGO_TIMEOUT_MS, 15000),
   vectorBackend: (process.env.VECTOR_BACKEND ?? 'atlas-vector-search') as
     | 'atlas-vector-search'
     | 'mongo-cosine-scan',

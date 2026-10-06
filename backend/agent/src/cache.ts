@@ -9,6 +9,7 @@ import { Lru } from './lru.js';
 const log = pino({ level: env.logLevel });
 
 const memory = new Lru<SearchResult[]>(500);
+const CACHE_READ_TIMEOUT_MS = 1500;
 
 export type CacheTier = 'memory' | 'db' | false;
 
@@ -61,9 +62,11 @@ export async function cachedSearch(query: string, signal: AbortSignal): Promise<
   if (fromMemory) return { results: fromMemory, cached: 'memory' };
 
   try {
+    // The cache is optional, so it gets a tight budget: a slow Mongo means a live search,
+    // never a slow answer. (A live search costs ~0.8 s; waiting longer than that is a loss.)
     const row = await (await db())
       .collection<SearchCacheDoc>(COLLECTIONS.searchCache)
-      .findOne({ _id: key, expiresAt: { $gt: new Date() } });
+      .findOne({ _id: key, expiresAt: { $gt: new Date() } }, { timeoutMS: CACHE_READ_TIMEOUT_MS });
     if (row) {
       const results = row.results as unknown as SearchResult[];
       memory.set(key, results, new Date(row.expiresAt).getTime());
