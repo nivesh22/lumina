@@ -10,10 +10,15 @@ let connecting: Promise<MongoClient> | null = null;
  */
 export async function db(): Promise<Db> {
   if (!env.mongoUri) throw new Error('MONGODB_URI is not set — copy .env.example to .env');
-  connecting ??= new MongoClient(env.mongoUri, { serverSelectionTimeoutMS: 5000 }).connect().catch((err) => {
-    connecting = null;
-    throw err;
-  });
+  // timeoutMS bounds EVERY operation. The driver's default is to wait forever, and a stuck
+  // call ignores the answer's abort signal: in the bench that held requests open for five
+  // minutes past the 90 s cap. Now a stuck call throws, and the answer fails loudly (502).
+  connecting ??= new MongoClient(env.mongoUri, { serverSelectionTimeoutMS: 5000, timeoutMS: env.mongoTimeoutMs })
+    .connect()
+    .catch((err) => {
+      connecting = null;
+      throw err;
+    });
   return (await connecting).db(env.mongoDb);
 }
 

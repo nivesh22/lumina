@@ -196,15 +196,22 @@ async function main(): Promise<void> {
   log.info({ workerId, maxAttempts: MAX_ATTEMPTS, staleMs: STALE_MS }, 'jobs worker up');
   setInterval(() => sweep().catch((err) => log.error({ err: (err as Error).message }, 'sweep failed')), SWEEP_MS).unref();
   await sweep().catch((err) => log.error({ err: (err as Error).message }, 'sweep failed'));
+  // The worker must outlive any one failure. A Mongo outage once killed it from inside run()'s
+  // own error handling, and every upload after that sat at `pending` with nothing to pick it
+  // up. Now any error is logged and the loop backs off; a job it was holding stays `running`
+  // and the sweeper returns it to the queue once its claim goes stale.
+  let backoff = POLL_MS;
   while (!stopping) {
-    let job: JobDoc | null = null;
     try {
-      job = await claim();
+      const job = await claim();
+      if (job) await run(job);
+      else await sleep(POLL_MS);
+      backoff = POLL_MS;
     } catch (err) {
-      log.error({ err: (err as Error).message }, 'claim failed; is Mongo reachable?');
+      log.error({ err: (err as Error).message, retryInMs: backoff }, 'worker loop error; is Mongo reachable?');
+      await sleep(backoff);
+      backoff = Math.min(backoff * 2, 30_000);
     }
-    if (job) await run(job);
-    else await sleep(POLL_MS);
   }
   log.info('jobs worker stopped');
   process.exit(0);
