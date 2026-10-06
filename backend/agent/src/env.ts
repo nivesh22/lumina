@@ -35,6 +35,20 @@ export const env = {
 
   embeddingModel: process.env.EMBEDDING_MODEL ?? 'text-embedding-3-small',
 
+  // Retrieval over a Space (SPEC 5.4: top-k and thresholds are config, not code).
+  /** Candidates each half of hybrid retrieval returns before fusion. */
+  ragCandidates: num(process.env.RAG_CANDIDATES, 20),
+  /** Document sources per answer. The bench scores recall@5 and grounding on the top 5. */
+  ragTopK: num(process.env.RAG_TOP_K, 5),
+  /** The k in reciprocal rank fusion, 1 / (k + rank). 60 is the usual default. */
+  rrfK: num(process.env.RRF_K, 60),
+  // mode=auto router. Atlas reports cosine as (1 + cos) / 2, so scores sit high. Measured on
+  // the gold corpus: gold questions' best match 0.67–0.88, unrelated web questions 0.54–0.61.
+  /** A best vector match at or above this answers from the Space alone... */
+  autoDocsOnlyScore: num(process.env.AUTO_DOCS_ONLY_SCORE, 0.66),
+  /** ...at or above this, from the Space and the web together; below it, from the web. */
+  autoDocsScore: num(process.env.AUTO_DOCS_SCORE, 0.62),
+
   // Deep search is the expensive gear, so its limits are configuration, not code.
   deepSubQuestionsMin: num(process.env.DEEP_SUB_QUESTIONS_MIN, 3),
   deepSubQuestionsMax: num(process.env.DEEP_SUB_QUESTIONS_MAX, 6),

@@ -7,7 +7,7 @@
 >
 > Status: ✅ done · 🔨 in progress · ⛔ blocked · ⬜ not started
 
-**Now:** Phase 1 steps 1, 2 and 5 and the Phase 2 gateway are done and run locally; first-token speed is close to target (#9); steps 3, 4 and 6 (threads, memory, document uploads) done; next is step 7 (retrieval over documents).
+**Now:** Phase 1 steps 1, 2 and 5 and the Phase 2 gateway are done and run locally; first-token speed is close to target (#9); steps 1–7 done; next is step 8 (deep search) and step 9 (/stats).
 **Lead:** @nivesh22 · **Live UI:** https://lumina-hazel-one.vercel.app (no backend deployed yet)
 **Last updated:** 2026-10-05
 

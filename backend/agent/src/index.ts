@@ -282,21 +282,34 @@ app.post('/threads/:threadId/ask', async (req, res, next) => {
       res.status(400).json({ error: body.error.issues.map((i) => i.message).join('; '), status: 400 });
       return;
     }
-    if (body.data.depth === 'deep' || body.data.mode === 'docs') {
-      res.status(501).json({ error: `not implemented yet: depth=${body.data.depth} mode=${body.data.mode}`, status: 501 });
+    if (body.data.depth === 'deep') {
+      res.status(501).json({ error: 'not implemented yet: depth=deep', status: 501 });
+      return;
+    }
+    const { mode, spaceId } = body.data;
+    if (mode === 'docs' && !spaceId) {
+      res.status(400).json({ error: 'mode "docs" needs a spaceId', status: 400 });
       return;
     }
     const { threadId } = req.params;
-    // Thread and history in one round trip; the history is discarded if the thread is not theirs.
-    const [thread, history] = await Promise.all([findThread(userId, threadId), recentHistory(threadId)]);
+    // Thread, history and Space in one round trip; history is discarded if the thread is not theirs.
+    const [thread, history, space] = await Promise.all([
+      findThread(userId, threadId),
+      recentHistory(threadId),
+      spaceId ? findSpace(userId, spaceId) : Promise.resolve(null)
+    ]);
     if (!thread) {
       res.status(404).json({ error: `no thread ${threadId}`, status: 404 });
+      return;
+    }
+    if (spaceId && !space) {
+      res.status(404).json({ error: `no space ${spaceId}`, status: 404 });
       return;
     }
     // Recorded alongside the answer rather than before it, so it costs no time to first token.
     const savingQuestion = saveQuestion(thread, body.data.query);
     const result = await runQuick(
-      { requestId: res.locals.requestId as string, userId, threadId, query: body.data.query, history, startedAt },
+      { requestId: res.locals.requestId as string, userId, threadId, query: body.data.query, history, startedAt, mode, spaceId },
       res
     );
     await savingQuestion;
