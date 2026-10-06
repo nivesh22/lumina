@@ -37,14 +37,19 @@
  *     that escalates itself is a product with an unbounded bill.
  */
 import express from 'express';
+import multer from 'multer';
 import pino from 'pino';
 import { mkdirSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import {
   AskBody,
+  CreateSpaceBody,
+  CreateSpaceResponse,
   CreateThreadBody,
   CreateThreadResponse,
   HealthResponse,
+  MAX_UPLOAD_BYTES,
+  UploadDocumentResponse,
   REQUEST_HEADER,
   ROUTES,
   USER_HEADER,
@@ -53,6 +58,7 @@ import {
 import { env } from './env.js';
 import { pingDb } from './db.js';
 import { runQuick } from './quick.js';
+import { acceptUpload, createSpace, findSpace, kindOf, listDocuments, listSpaces } from './spaces.js';
 import { list as listMemories, remove as removeMemory } from './memory.js';
 import { createThread, findThread, getThread, listThreads, recentHistory, saveAnswer, saveQuestion } from './threads.js';
 
@@ -180,6 +186,84 @@ app.delete('/memory/:memoryId', async (req, res, next) => {
       return;
     }
     res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------- spaces & documents
+
+app.post('/spaces', async (req, res, next) => {
+  try {
+    const userId = userOf(req, res);
+    if (!userId) return;
+    const body = CreateSpaceBody.safeParse(req.body ?? {});
+    if (!body.success) {
+      res.status(400).json({ error: body.error.issues.map((i) => i.message).join('; '), status: 400 });
+      return;
+    }
+    res.status(201).json(CreateSpaceResponse.parse(await createSpace(userId, body.data.name)));
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/spaces', async (req, res, next) => {
+  try {
+    const userId = userOf(req, res);
+    if (!userId) return;
+    res.json(await listSpaces(userId));
+  } catch (err) {
+    next(err);
+  }
+});
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 } }).single('file');
+
+app.post('/spaces/:spaceId/documents', (req, res, next) => {
+  const userId = userOf(req, res);
+  if (!userId) return;
+  upload(req, res, async (err: unknown) => {
+    try {
+      if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+        res.status(413).json({ error: `file too large: limit is ${MAX_UPLOAD_BYTES / 1024 / 1024} MB`, status: 413 });
+        return;
+      }
+      if (err) {
+        res.status(400).json({ error: `upload failed: ${(err as Error).message}`, status: 400 });
+        return;
+      }
+      const file = req.file;
+      if (!file) {
+        res.status(400).json({ error: 'no file: send it as multipart field "file"', status: 400 });
+        return;
+      }
+      if (!kindOf(file.mimetype, file.originalname)) {
+        res.status(400).json({ error: `unsupported file type ${file.mimetype}: upload PDF, Markdown or plain text`, status: 400 });
+        return;
+      }
+      // acceptUpload checks the Space in parallel with storing the file (the 202 budget).
+      const accepted = await acceptUpload(userId, req.params.spaceId, file);
+      if (!accepted) {
+        res.status(404).json({ error: `no space ${req.params.spaceId}`, status: 404 });
+        return;
+      }
+      res.status(202).json(UploadDocumentResponse.parse({ docId: accepted.docId, status: 'pending' }));
+    } catch (e) {
+      next(e);
+    }
+  });
+});
+
+app.get('/spaces/:spaceId/documents', async (req, res, next) => {
+  try {
+    const userId = userOf(req, res);
+    if (!userId) return;
+    if (!(await findSpace(userId, req.params.spaceId))) {
+      res.status(404).json({ error: `no space ${req.params.spaceId}`, status: 404 });
+      return;
+    }
+    res.json(await listDocuments(req.params.spaceId));
   } catch (err) {
     next(err);
   }
