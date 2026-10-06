@@ -18,6 +18,23 @@ export function withTimeout<T>(work: Promise<T>, ms: number, message: string): P
 }
 
 /**
+ * An AbortSignal that fires when any of `parents` does: AbortSignal.any() with plain
+ * listeners. The bench caught AbortSignal.any() dropping an abort, so a page the answer had
+ * given up on kept loading and the answer waited for it anyway.
+ */
+export function linked(...parents: AbortSignal[]): AbortSignal {
+  const ctl = new AbortController();
+  for (const p of parents) {
+    if (p.aborted) {
+      ctl.abort(p.reason);
+      break;
+    }
+    p.addEventListener('abort', () => ctl.abort(p.reason), { once: true });
+  }
+  return ctl.signal;
+}
+
+/**
  * An AbortSignal that fires when `parent` does or after `ms`, driven by a real timer.
  * Call `done()` once the work has settled, to clear the timer.
  */

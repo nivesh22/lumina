@@ -370,7 +370,9 @@ for (const route of ROUTES) {
 app.use((req, res) => res.status(404).json({ error: `no route ${req.method} ${req.path}`, status: 404 }));
 
 app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  log.error({ err }, 'agent error');
+  log.error({ err, requestId: res.locals.requestId }, 'agent error');
+  // Mid-stream the status line is already sent: end the stream rather than throw again.
+  if (res.headersSent) return void res.end();
   res.status(502).json({ error: err.message, status: 502 });
 });
 
