@@ -7,7 +7,7 @@
 >
 > Status: ✅ done · 🔨 in progress · ⛔ blocked · ⬜ not started
 
-**Now:** Phase 1 steps 1, 2 and 5 and the Phase 2 gateway are done and run locally; first-token speed is close to target (#9); next is step 3 (threads).
+**Now:** Phase 1 steps 1, 2 and 5 and the Phase 2 gateway are done and run locally; first-token speed is close to target (#9); step 3 (threads) done; next is step 4 (memory).
 **Lead:** @nivesh22 · **Live UI:** https://lumina-hazel-one.vercel.app (no backend deployed yet)
 **Last updated:** 2026-10-05
 
@@ -35,7 +35,7 @@
 |---|---|---|---|---|
 | 1 | Quick loop: `web_search` + `fetch_page`, SSE `trace → sources → token → done` | ✅ | @nivesh22 | Citation filter, caps, 502 on provider failure, run logs |
 | 2 | Search cache: in-process LRU + `searchCache` (TTL) | ✅ | @nivesh22 | #7; time-sensitive queries bypass it; Mongo down → live search |
-| 3 | Threads + messages; follow-ups see history | ⬜ | | Minimal `POST /threads` exists |
+| 3 | Threads + messages; follow-ups see history | ✅ | @nivesh22 | #11; short follow-ups search with the previous question; model sees last 2 exchanges |
 | 4 | Memory: `save_memory` / `recall_memory`, `GET`/`DELETE /memory` | ⬜ | | |
 | 5 | Run log per answer | ✅ | @nivesh22 | `runs/` + `runs` collection; failed runs go in `runs/failing/` |
 | 6 | Spaces + jobs worker (upload → indexed) | ⬜ | | |

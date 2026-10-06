@@ -42,7 +42,6 @@ import { mkdirSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import {
   AskBody,
-  COLLECTIONS,
   CreateThreadBody,
   CreateThreadResponse,
   HealthResponse,
@@ -52,8 +51,9 @@ import {
   newId
 } from '@lumina/contract';
 import { env } from './env.js';
-import { db, pingDb } from './db.js';
+import { pingDb } from './db.js';
 import { runQuick } from './quick.js';
+import { createThread, findThread, getThread, listThreads, recentHistory, saveAnswer, saveQuestion } from './threads.js';
 
 const log = pino({ level: env.logLevel });
 const app = express();
@@ -114,7 +114,7 @@ function userOf(req: express.Request, res: express.Response): string | null {
   return userId;
 }
 
-// ---------------------------------------------------------------- threads (minimal: step 3 fills in)
+// ---------------------------------------------------------------- threads
 
 app.post('/threads', async (req, res, next) => {
   try {
@@ -126,10 +126,33 @@ app.post('/threads', async (req, res, next) => {
       return;
     }
     const threadId = newId('thr');
-    await (await db())
-      .collection(COLLECTIONS.threads)
-      .insertOne({ _id: threadId as never, userId, title: body.data.title ?? 'New thread', createdAt: new Date() });
+    await createThread(userId, threadId, body.data.title);
     res.status(201).json(CreateThreadResponse.parse({ threadId }));
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/threads', async (req, res, next) => {
+  try {
+    const userId = userOf(req, res);
+    if (!userId) return;
+    res.json(await listThreads(userId));
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/threads/:threadId', async (req, res, next) => {
+  try {
+    const userId = userOf(req, res);
+    if (!userId) return;
+    const thread = await findThread(userId, req.params.threadId);
+    if (!thread) {
+      res.status(404).json({ error: `no thread ${req.params.threadId}`, status: 404 });
+      return;
+    }
+    res.json(await getThread(thread));
   } catch (err) {
     next(err);
   }
@@ -151,12 +174,19 @@ app.post('/threads/:threadId/ask', async (req, res, next) => {
       return;
     }
     const { threadId } = req.params;
-    const thread = await (await db()).collection(COLLECTIONS.threads).findOne({ _id: threadId as never, userId });
+    const thread = await findThread(userId, threadId);
     if (!thread) {
       res.status(404).json({ error: `no thread ${threadId}`, status: 404 });
       return;
     }
-    await runQuick({ requestId: res.locals.requestId as string, userId, threadId, query: body.data.query }, res);
+    // History first (it must not include this question), then record the question.
+    const history = await recentHistory(threadId);
+    await saveQuestion(thread, body.data.query);
+    const result = await runQuick(
+      { requestId: res.locals.requestId as string, userId, threadId, query: body.data.query, history },
+      res
+    );
+    if (result) await saveAnswer(thread, result.text, result.sources, result.done);
   } catch (err) {
     next(err);
   }

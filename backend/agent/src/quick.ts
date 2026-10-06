@@ -18,6 +18,7 @@ import { cachedSearch } from './cache.js';
 import { fetchPageCached, type Page } from './page.js';
 import { bestSnippet, excerpt } from './passages.js';
 import { writeRunLog } from './runlog.js';
+import { searchQueryFor, type Turn } from './threads.js';
 
 const log = pino({ level: env.logLevel });
 
@@ -38,6 +39,15 @@ export interface QuickAsk {
   userId: string;
   threadId: string;
   query: string;
+  /** The last exchanges in this thread, oldest first, citations stripped. */
+  history: Turn[];
+}
+
+/** What a finished answer leaves behind, for the thread. Null when the run failed. */
+export interface QuickResult {
+  text: string;
+  sources: Source[];
+  done: DoneEvent;
 }
 
 type ReadPage = Page & { snippet: string };
@@ -52,7 +62,7 @@ class WallClockCap extends Error {}
  * from the numbered pages or calls web_search / fetch_page for more, until it answers or
  * a cap stops it. plan_research is not in its toolbelt, so it cannot escalate itself.
  */
-export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
+export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResult | null> {
   const started = Date.now();
   const abort = new AbortController();
   const wallClock = setTimeout(() => abort.abort(new WallClockCap('wall-clock cap')), env.maxWallClockSec * 1000);
@@ -69,6 +79,8 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
   let tokensIn = 0;
   let tokensOut = 0;
   let ttftMs: number | null = null;
+  let answer = '';
+  let finished: DoneEvent | null = null;
   // Where the first-token time goes, for the answer log line.
   const timing = { searchMs: 0, readMs: 0, llmFirstTokenMs: 0 };
   let terminated: Terminated = 'done';
@@ -108,6 +120,7 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
   const emit = (text: string) => {
     if (!text) return;
     ttftMs ??= Date.now() - started;
+    answer += text;
     send('token', { text });
   };
 
@@ -226,7 +239,14 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
   try {
     // Step 1 runs before the stream opens, so a dead search provider is an honest 502
     // with a status line, not a 200 that later says "error".
-    const first = await search(ask.query, 'every quick answer starts from a search for the question as asked');
+    // A short follow-up ("what about its population?") searches with the previous question.
+    const plan = searchQueryFor(ask.query, ask.history);
+    const first = await search(
+      plan.query,
+      plan.followUp
+        ? 'a follow-up to the previous question, so search with it as context'
+        : 'every quick answer starts from a search for the question as asked'
+    );
     if (!first.ok) throw new Error(`search provider failed: ${first.error}`);
     timing.searchMs = Date.now() - started;
     startStream();
@@ -241,6 +261,7 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
 
     const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
       { role: 'system', content: systemPrompt() },
+      ...ask.history.map((t): OpenAI.Chat.ChatCompletionMessageParam => ({ role: t.role, content: t.content })),
       { role: 'user', content: `Question: ${ask.query}\n\n${sourcesBlock(pages, 0, ask.query)}` }
     ];
 
@@ -328,20 +349,18 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
   const searchCached = searches > 0 && searchHits === searches;
   if (streaming) {
     if (terminated !== 'error') {
-      send(
-        'done',
-        DoneEvent.parse({
-          answerId: newId('ans'),
-          latencyMs,
-          ttftMs: ttftMs ?? latencyMs,
-          model: env.llmModel,
-          tokens: { in: tokensIn, out: tokensOut },
-          costUsd,
-          searchCached,
-          terminated,
-          depth: 'quick'
-        })
-      );
+      finished = DoneEvent.parse({
+        answerId: newId('ans'),
+        latencyMs,
+        ttftMs: ttftMs ?? latencyMs,
+        model: env.llmModel,
+        tokens: { in: tokensIn, out: tokensOut },
+        costUsd,
+        searchCached,
+        terminated,
+        depth: 'quick'
+      });
+      send('done', finished);
     }
     if (!res.writableEnded) res.end();
   }
@@ -364,6 +383,7 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<void> {
     { tokens: tokensIn + tokensOut, wallClockSec: latencyMs / 1000, costUsd, terminated, depth: 'quick', toolCalls },
     { requestId: ask.requestId, userId: ask.userId, threadId: ask.threadId, query: ask.query }
   );
+  return finished && sources ? { text: answer, sources, done: finished } : null;
 }
 
 const TOOLS: OpenAI.Chat.ChatCompletionTool[] = [
