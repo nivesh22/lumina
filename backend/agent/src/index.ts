@@ -58,6 +58,8 @@ import {
 import { env } from './env.js';
 import { pingDb } from './db.js';
 import { runQuick } from './quick.js';
+import { getStats } from './stats.js';
+import { deepUsedToday } from './deepcap.js';
 import { acceptUpload, createSpace, findSpace, kindOf, listDocuments, listSpaces } from './spaces.js';
 import { list as listMemories, remove as removeMemory } from './memory.js';
 import { createThread, findThread, getThread, listThreads, recentHistory, saveAnswer, saveQuestion } from './threads.js';
@@ -264,6 +266,18 @@ app.get('/spaces/:spaceId/documents', async (req, res, next) => {
       return;
     }
     res.json(await listDocuments(req.params.spaceId));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------- stats
+
+app.get('/stats', async (req, res, next) => {
+  try {
+    const userId = userOf(req, res);
+    if (!userId) return;
+    res.json(await getStats(await deepUsedToday(userId)));
   } catch (err) {
     next(err);
   }
