@@ -47,9 +47,9 @@ document is `failed` with its error. The UI learns progress by polling
 **Authoritative** (losing it loses data): threads, messages, memories, documents and their GridFS
 files, `jobs`, `requests`, `runs`, and the deep-search counter. **Derived** (deletable without
 loss): both tiers of the search cache, and the `chunks` collection, which is a rebuildable view
-of GridFS — re-running a document's job regenerates it. That is why a retry restarts from
-scratch: it deletes the document's existing chunks and re-parses, so a retry can never leave
-duplicates. The deep-search counter is an atomic `$inc` that reserves a slot *before* any
+of GridFS — re-running a document's job regenerates it. That is why a retry is safe: finished
+stages are not re-run (if every chunk was written, the retry only re-runs the probe), and a
+partial write is deleted and redone from GridFS, so a retry can never leave duplicates. The deep-search counter is an atomic `$inc` that reserves a slot *before* any
 spending, so two concurrent deep requests cannot both pass at 4 of 5. When Mongo is down, the
 search cache degrades silently to a live search (`searchCached: false`), but anything an answer
 depends on — history, memory, retrieval, the deep counter — fails with `502`; the counter fails
