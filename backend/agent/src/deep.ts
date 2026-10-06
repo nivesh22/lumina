@@ -25,6 +25,7 @@ import { embeddingCostUsd } from './embed.js';
 import { writeRunLog } from './runlog.js';
 import { recordRequest } from './stats.js';
 import { CitationFilter, errorText, round6 } from './citations.js';
+import { withTimeout } from './timeout.js';
 import type { Turn } from './threads.js';
 import type { QuickResult } from './quick.js';
 
@@ -140,7 +141,7 @@ export async function runDeep(ask: DeepAsk, res: Response): Promise<DeepResult |
 
     const docsJob = wantDocs
       ? tool('search_documents', { query: sq.question, spaceId: ask.spaceId }, `sub-question ${sq.i}: check the Space`, sq.i, async () => {
-          const r = await searchDocuments(ask.spaceId!, sq.question, signal);
+          const r = await withTimeout(searchDocuments(ask.spaceId!, sq.question, signal), 15_000, 'document search timed out after 15 s');
           embedTokens += r.embedTokens;
           return r;
         }).then((r) => {
@@ -177,7 +178,11 @@ export async function runDeep(ask: DeepAsk, res: Response): Promise<DeepResult |
           const reads = await Promise.all(
             urls.map(async (url) => {
               const r = await tool('fetch_page', { url }, `sub-question ${sq.i}: read this result`, sq.i, () =>
-                fetchPageCached(url, AbortSignal.any([signal, stopWaiting.signal]), FETCH_TIMEOUT_MS)
+                withTimeout(
+                  fetchPageCached(url, AbortSignal.any([signal, stopWaiting.signal]), FETCH_TIMEOUT_MS),
+                  FETCH_TIMEOUT_MS + 1000,
+                  `timed out after ${FETCH_TIMEOUT_MS} ms`
+                )
               );
               if (r.ok && r.value.cached) r.trace.reason = `${r.trace.reason} · page cache hit`;
               send('trace', r.trace);

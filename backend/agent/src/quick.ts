@@ -21,6 +21,7 @@ import { bestSnippet, excerpt } from './passages.js';
 import { writeRunLog } from './runlog.js';
 import { recordRequest } from './stats.js';
 import { CitationFilter, errorText, round6 } from './citations.js';
+import { withTimeout } from './timeout.js';
 import { searchQueryFor, type Turn } from './threads.js';
 import { recall, save } from './memory.js';
 import { citeLabel, searchDocuments, type DocHit } from './rag.js';
@@ -179,7 +180,10 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
   async function read(url: string, reason: string, giveUp?: AbortSignal): Promise<ReadPage | null> {
     seenUrls.add(url);
     const signal = giveUp ? AbortSignal.any([abort.signal, giveUp]) : abort.signal;
-    const r = await tool('fetch_page', { url }, reason, () => fetchPageCached(url, signal, FETCH_TIMEOUT_MS));
+    // withTimeout guarantees this settles even if the fetch ignores its abort (see timeout.ts).
+    const r = await tool('fetch_page', { url }, reason, () =>
+      withTimeout(fetchPageCached(url, signal, FETCH_TIMEOUT_MS), FETCH_TIMEOUT_MS + 1000, `timed out after ${FETCH_TIMEOUT_MS} ms`)
+    );
     if (r.ok && r.value.cached) r.trace.reason = `${reason} · page cache hit`;
     send('trace', r.trace);
     return r.ok ? { ...r.value.page, snippet: bestSnippet(r.value.page.text, ask.query) } : null;
@@ -210,7 +214,14 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
     const enough = new Promise<void>((resolve) => {
       const check = () => {
         const ms = Date.now() - t0;
-        if (ready >= READY_ENOUGH || (ready >= READY_SOME && ms >= READY_SOME_MS) || (ready >= 1 && ms >= READY_ONE_MS)) {
+        // The last clause is the hard stop: with no page ready, still stop waiting at the
+        // fetch timeout. Without it, one fetch that never settled hung an answer for 5 min.
+        if (
+          ready >= READY_ENOUGH ||
+          (ready >= READY_SOME && ms >= READY_SOME_MS) ||
+          (ready >= 1 && ms >= READY_ONE_MS) ||
+          ms >= FETCH_TIMEOUT_MS + 500
+        ) {
           resolve();
         } else timer = setTimeout(check, 25);
       };
@@ -289,7 +300,7 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
           { query: plan.query, spaceId: ask.spaceId },
           ask.mode === 'docs' ? 'mode=docs: answer from this Space' : "mode=auto: check the Space's documents",
           async () => {
-            const r = await searchDocuments(ask.spaceId!, plan.query, abort.signal);
+            const r = await withTimeout(searchDocuments(ask.spaceId!, plan.query, abort.signal), 15_000, 'document search timed out after 15 s');
             embedTokens += r.embedTokens;
             return r;
           }
@@ -574,4 +585,4 @@ function toDocSource(h: DocHit, n: number): Source {
 }
 
 /** Fetch into the page cache in the background; the answer never waits on this. */
-const warmPage = (url: string) => void fetchPageCached(url, AbortSignal.timeout(FETCH_TIMEOUT_MS), FETCH_TIMEOUT_MS).catch(() => undefined);
+const warmPage = (url: string) => void fetchPageCached(url, new AbortController().signal, FETCH_TIMEOUT_MS).catch(() => undefined);

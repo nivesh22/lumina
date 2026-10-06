@@ -1,6 +1,7 @@
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { Readability } from '@mozilla/readability';
 import { Lru } from './lru.js';
+import { deadline } from './timeout.js';
 
 export interface Page {
   url: string;
@@ -47,24 +48,33 @@ export async function fetchPageCached(
  * can find.
  */
 export async function fetchPage(url: string, signal: AbortSignal, timeoutMs: number): Promise<Page> {
-  const res = await fetch(url, {
-    redirect: 'follow',
-    headers: {
-      'user-agent': 'Mozilla/5.0 (compatible; lumina/0.1)',
-      accept: 'text/html,application/xhtml+xml,text/plain;q=0.9'
-    },
-    signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
-  });
-  // A body we will not read is cancelled, not abandoned: an unread body keeps the socket (and
-  // a big PDF's download) going, and its timeout later fires on a stream nobody is reading.
-  const refuse = async (reason: string): Promise<never> => {
-    await res.body?.cancel().catch(() => undefined);
-    throw new Error(reason);
-  };
-  if (!res.ok) return refuse(`${res.status} from ${new URL(url).hostname}`);
-  const type = res.headers.get('content-type') ?? '';
-  if (!/html|text\/plain/i.test(type)) return refuse(`unsupported content-type ${type.split(';')[0] || 'unknown'}`);
-  const raw = (await res.text()).slice(0, MAX_HTML_CHARS);
+  // A timer-driven deadline that covers the headers AND the body (see timeout.ts for why
+  // not AbortSignal.timeout); cleared once the body is in.
+  const limit = deadline(signal, timeoutMs, `timed out after ${timeoutMs} ms`);
+  let raw: string;
+  let type: string;
+  try {
+    const res = await fetch(url, {
+      redirect: 'follow',
+      headers: {
+        'user-agent': 'Mozilla/5.0 (compatible; lumina/0.1)',
+        accept: 'text/html,application/xhtml+xml,text/plain;q=0.9'
+      },
+      signal: limit.signal
+    });
+    // A body we will not read is cancelled, not abandoned: an unread body keeps the socket
+    // (and a big PDF's download) going.
+    const refuse = async (reason: string): Promise<never> => {
+      await res.body?.cancel().catch(() => undefined);
+      throw new Error(reason);
+    };
+    if (!res.ok) return await refuse(`${res.status} from ${new URL(url).hostname}`);
+    type = res.headers.get('content-type') ?? '';
+    if (!/html|text\/plain/i.test(type)) return await refuse(`unsupported content-type ${type.split(';')[0] || 'unknown'}`);
+    raw = (await res.text()).slice(0, MAX_HTML_CHARS);
+  } finally {
+    limit.done();
+  }
 
   if (/text\/plain/i.test(type)) return { url, title: url, text: tidy(raw) };
 

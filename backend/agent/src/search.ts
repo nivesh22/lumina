@@ -1,4 +1,5 @@
 import { env, secrets } from './env.js';
+import { deadline, withTimeout } from './timeout.js';
 
 export interface SearchResult {
   title: string;
@@ -11,10 +12,20 @@ const SEARCH_TIMEOUT_MS = 8000;
 
 /** SEARCH_PROVIDER picks the backend; nothing else in the agent knows which one is live. */
 export async function webSearch(query: string, signal: AbortSignal): Promise<SearchResult[]> {
-  const sig = AbortSignal.any([signal, AbortSignal.timeout(SEARCH_TIMEOUT_MS)]);
-  if (env.searchProvider === 'tavily') return tavily(query, sig);
-  if (env.searchProvider === 'serpapi') return serpapi(query, sig);
-  throw new Error(`unknown SEARCH_PROVIDER ${String(env.searchProvider)}`);
+  // A timer-driven deadline (see timeout.ts), plus withTimeout so the call settles even if
+  // the provider stalls in a way the abort does not reach.
+  const limit = deadline(signal, SEARCH_TIMEOUT_MS, `search timed out after ${SEARCH_TIMEOUT_MS} ms`);
+  try {
+    const call =
+      env.searchProvider === 'tavily'
+        ? tavily(query, limit.signal)
+        : env.searchProvider === 'serpapi'
+          ? serpapi(query, limit.signal)
+          : Promise.reject(new Error(`unknown SEARCH_PROVIDER ${String(env.searchProvider)}`));
+    return await withTimeout(call, SEARCH_TIMEOUT_MS + 1000, `search timed out after ${SEARCH_TIMEOUT_MS} ms`);
+  } finally {
+    limit.done();
+  }
 }
 
 async function tavily(query: string, signal: AbortSignal): Promise<SearchResult[]> {
