@@ -9,6 +9,24 @@ The assignment's own non-negotiables apply to every change too:
 
 @AGENTS.md
 
+## Where the project is
+
+The current phase, step, owners and blockers:
+
+@PROGRESS.md
+
+At the start of every session, before any work:
+
+1. Run `git checkout main && git pull origin main`, so the progress above is current.
+2. Run `gh issue list --state open` and `gh pr list --state open` to see work in flight.
+3. Tell your teammate in two or three plain sentences where the project is and what is open.
+4. If they want to start a step, check it is not ⛔, not already 🔨 with another owner, and
+   not covered by an open issue. If it is, say so and suggest something else.
+
+Every PR that starts or finishes a step updates `PROGRESS.md` in the same PR: the step's
+status and owner, the issue link, and the "Now" and "Last updated" lines. Mark a step ✅ only
+when it is merged and its checks really passed.
+
 ---
 
 ## The workflow: issue → branch → pull request. Never straight to `main`.
