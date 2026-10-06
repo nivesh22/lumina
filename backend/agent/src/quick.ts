@@ -6,6 +6,7 @@ import {
   SourcesEvent,
   TraceEvent,
   newId,
+  type AskMode,
   type RunLog,
   type Source,
   type Terminated,
@@ -20,6 +21,7 @@ import { bestSnippet, excerpt } from './passages.js';
 import { writeRunLog } from './runlog.js';
 import { searchQueryFor, type Turn } from './threads.js';
 import { recall, save } from './memory.js';
+import { citeLabel, searchDocuments, type DocHit } from './rag.js';
 import { embeddingCostUsd } from './embed.js';
 
 const log = pino({ level: env.logLevel });
@@ -45,6 +47,10 @@ export interface QuickAsk {
   history: Turn[];
   /** When the request arrived (ms epoch): the zero for ttftMs and latencyMs. */
   startedAt: number;
+  /** Where to look: the web, the Space's documents, or the router's choice. */
+  mode: AskMode;
+  /** The Space to search, already checked to belong to this user. */
+  spaceId?: string;
 }
 
 /** What a finished answer leaves behind, for the thread. Null when the run failed. */
@@ -74,6 +80,7 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
   const toolCalls: RunLog['toolCalls'] = [];
   const results: SearchResult[] = [];
   const pages: ReadPage[] = [];
+  let docs: DocHit[] = [];
   const seenUrls = new Set<string>();
   let sources: Source[] | null = null;
   let step = 0;
@@ -118,7 +125,12 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
   /** Sources are fixed the moment the first token is about to go out, and never change after. */
   const ensureSources = () => {
     if (sources) return;
-    sources = SourcesEvent.parse(pages.map((p, i) => toSource(p, i + 1)));
+    // Document chunks first, in fused-rank order (the bench scores recall@5 on that order),
+    // then web pages. The model saw the same numbering.
+    sources = SourcesEvent.parse([
+      ...docs.map((h, i) => toDocSource(h, i + 1)),
+      ...pages.map((p, i) => toSource(p, docs.length + i + 1))
+    ]);
     send('sources', sources);
   };
   const filter = new CitationFilter((n) => sources !== null && n >= 1 && n <= sources.length);
@@ -248,33 +260,78 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
       const p = await read(args.url, 'the model asked to read this page');
       if (!p) return `fetch_page failed for ${args.url}`;
       pages.push(p);
-      return sourcesBlock([p], pages.length - 1, ask.query);
+      return sourcesBlock([p], docs.length + pages.length - 1, ask.query);
     }
     return `Not run: unknown tool or missing argument (${c.name}).`;
   }
 
   try {
-    // Step 1 runs before the stream opens, so a dead search provider is an honest 502
-    // with a status line, not a 200 that later says "error".
+    // Retrieval runs before the stream opens, so a dead provider is an honest 502 with a
+    // status line, not a 200 that later says "error". Web search, document search and
+    // memory recall all start at once: the router decides from results, not by waiting.
     // A short follow-up ("what about its population?") searches with the previous question.
     const plan = searchQueryFor(ask.query, ask.history);
-    const searching = search(
-      plan.query,
-      plan.followUp
-        ? 'a follow-up to the previous question, so search with it as context'
-        : 'every quick answer starts from a search for the question as asked'
-    );
+    const wantWeb = ask.mode !== 'docs';
+    const wantDocs = ask.spaceId !== undefined && ask.mode !== 'web';
+    const searching = wantWeb
+      ? search(
+          plan.query,
+          plan.followUp
+            ? 'a follow-up to the previous question, so search with it as context'
+            : 'every quick answer starts from a search for the question as asked'
+        )
+      : null;
+    const docSearching = wantDocs
+      ? tool(
+          'search_documents',
+          { query: plan.query, spaceId: ask.spaceId },
+          ask.mode === 'docs' ? 'mode=docs: answer from this Space' : "mode=auto: check the Space's documents",
+          async () => {
+            const r = await searchDocuments(ask.spaceId!, plan.query, abort.signal);
+            embedTokens += r.embedTokens;
+            return r;
+          }
+        )
+      : null;
     // Memory is recalled in parallel with the search, so it costs no time to first token.
     const recalling = tool('recall_memory', { query: ask.query }, 'apply what this user asked to be remembered', async () => {
       const r = await recall(ask.userId, ask.query, abort.signal);
       embedTokens += r.embedTokens;
       return r.memories;
     });
-    const first = await searching;
-    if (!first.ok) throw new Error(`search provider failed: ${first.error}`);
+    const first = searching ? await searching : null;
+    const docResult = docSearching ? await docSearching : null;
+
+    // The router (mode=auto with a Space): the best vector match decides, and says why.
+    let useWeb = wantWeb;
+    if (docResult?.ok) {
+      const top = docResult.value.topVectorScore;
+      const hits = docResult.value.hits;
+      if (ask.mode === 'docs' || top >= env.autoDocsOnlyScore) {
+        docs = hits;
+        if (ask.mode === 'auto') useWeb = false;
+      } else if (top >= env.autoDocsScore) {
+        docs = hits;
+      }
+      const decision =
+        ask.mode === 'docs'
+          ? `${hits.length} passage(s) found`
+          : !docs.length
+            ? `best match ${top.toFixed(2)} < ${env.autoDocsScore}, so answer from the web`
+            : useWeb
+              ? `best match ${top.toFixed(2)}, so use the documents and the web`
+              : `best match ${top.toFixed(2)} ≥ ${env.autoDocsOnlyScore}, so answer from the documents`;
+      docResult.trace.reason = `${docResult.trace.reason} · ${decision}`;
+    }
+    // Fail loud, but only on the retrieval the answer actually depends on.
+    if (ask.mode === 'docs' && docResult && !docResult.ok) throw new Error(`document search failed: ${docResult.error}`);
+    if (useWeb && first && !first.ok && !docs.length) throw new Error(`search provider failed: ${first.error}`);
+    if (first && !first.ok) useWeb = false;
+
     timing.searchMs = Date.now() - started;
     startStream();
-    send('trace', first.trace);
+    if (first) send('trace', first.trace);
+    if (docResult) send('trace', docResult.trace);
     const recalled = await recalling;
     if (recalled.ok) {
       recalled.trace.reason = recalled.value.length
@@ -285,16 +342,18 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
     const remembered = recalled.ok ? recalled.value : [];
     const readStart = Date.now();
 
-    await readNext(FETCH_FIRST, 'read the top results; answers come from page text, not search snippets');
-    if (pages.length === 0 && !atCap()) {
-      await readNext(FETCH_MORE, 'none of the top pages were readable, so read the next results');
+    if (useWeb) {
+      await readNext(FETCH_FIRST, 'read the top results; answers come from page text, not search snippets');
+      if (pages.length === 0 && !atCap()) {
+        await readNext(FETCH_MORE, 'none of the top pages were readable, so read the next results');
+      }
     }
     timing.readMs = Date.now() - readStart;
 
     const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
       { role: 'system', content: systemPrompt(remembered.map((m) => m.text)) },
       ...ask.history.map((t): OpenAI.Chat.ChatCompletionMessageParam => ({ role: t.role, content: t.content })),
-      { role: 'user', content: `Question: ${ask.query}\n\n${sourcesBlock(pages, 0, ask.query)}` }
+      { role: 'user', content: `Question: ${ask.query}\n\n${allSourcesBlock(docs, pages, ask.query)}` }
     ];
 
     for (let turn = 0; ; turn++) {
@@ -471,15 +530,26 @@ function systemPrompt(memories: string[]): string {
 }
 
 function sourcesBlock(pages: Page[], offset: number, query: string): string {
-  if (!pages.length) return 'Sources: none could be read.';
-  return (
-    'Sources:\n\n' +
-    pages.map((p, i) => `[${offset + i + 1}] ${p.title} — ${p.url}\n${excerpt(p.text, query)}`).join('\n\n')
-  );
+  if (!pages.length) return '';
+  return pages.map((p, i) => `[${offset + i + 1}] ${p.title} — ${p.url}\n${excerpt(p.text, query)}`).join('\n\n');
+}
+
+/** Everything the model may cite, numbered as the `sources` event will number it. */
+function allSourcesBlock(docs: DocHit[], pages: Page[], query: string): string {
+  const parts = [
+    ...docs.map((h, i) => `[${i + 1}] ${citeLabel(h)} (from the user's documents)\n${h.text}`),
+    sourcesBlock(pages, docs.length, query)
+  ].filter(Boolean);
+  return parts.length ? `Sources:\n\n${parts.join('\n\n')}` : 'Sources: none were found.';
 }
 
 function toSource(p: ReadPage, n: number): Source {
   return { n, kind: 'web', title: p.title, url: p.url, snippet: p.snippet || p.text.slice(0, 300) };
+}
+
+/** A document citation: the whole chunk is the snippet, so the claim's passage is in it. */
+function toDocSource(h: DocHit, n: number): Source {
+  return { n, kind: 'doc', title: h.title, snippet: h.text, docId: h.docId, locator: h.locator };
 }
 
 /**

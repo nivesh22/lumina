@@ -7,7 +7,7 @@
 >
 > Status: ✅ done · 🔨 in progress · ⛔ blocked · ⬜ not started
 
-**Now:** Phase 1 steps 1, 2 and 5 and the Phase 2 gateway are done and run locally; first-token speed is close to target (#9); steps 3, 4 and 6 (threads, memory, document uploads) done; next is step 7 (retrieval over documents).
+**Now:** Phase 1 steps 1–7 and the Phase 2 gateway are done and run locally; next is step 8 (deep search) and step 9 (`/stats`). First-token speed is close to target (#9).
 **Lead:** @nivesh22 · **Live UI:** https://lumina-hazel-one.vercel.app (no backend deployed yet)
 **Last updated:** 2026-10-05
 
@@ -39,7 +39,7 @@
 | 4 | Memory: `save_memory` / `recall_memory`, `GET`/`DELETE /memory` | ✅ | @nivesh22 | #13; recall runs in parallel with the search; bench's save → recall → delete scenario passes |
 | 5 | Run log per answer | ✅ | @nivesh22 | `runs/` + `runs` collection; failed runs go in `runs/failing/` |
 | 6 | Spaces + jobs worker (upload → indexed) | ✅ | @nivesh22 | #15; worker is its own process (`npm run dev` starts it); crash-tested; 202 ≈ 150–260 ms locally (Atlas is ~100 ms away) |
-| 7 | Hybrid retrieval (vector + text, RRF) | ⬜ | | |
+| 7 | Hybrid retrieval (vector + text, RRF) | ✅ | @nivesh22 | #17; recall@5 39/39 on the gold set; `auto` router thresholds in env |
 | 8 | Deep search: plan, fan-out, merge, daily cap | ⬜ | | |
 | 9 | `/stats` | ⬜ | | |
 
