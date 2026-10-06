@@ -58,6 +58,7 @@ import {
 import { env } from './env.js';
 import { pingDb } from './db.js';
 import { runQuick } from './quick.js';
+import { warmParsePool } from './parsepool.js';
 import { getStats } from './stats.js';
 import { deepUsedToday, releaseDeep, reserveDeep, resetsAt as deepResetsAt } from './deepcap.js';
 import { runDeep } from './deep.js';
@@ -377,6 +378,7 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
 });
 
 app.listen(env.port, () => {
+  warmParsePool();
   log.info(
     {
       port: env.port,

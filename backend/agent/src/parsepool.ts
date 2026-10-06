@@ -88,6 +88,11 @@ function pump(): void {
   }
 }
 
+/** Start the workers at boot, so the first answer does not pay for their startup. */
+export function warmParsePool(): void {
+  pump();
+}
+
 /** Parse HTML into readable text on a worker thread. */
 export function parseInWorker(html: string, url: string): Promise<{ title: string; text: string }> {
   return new Promise((resolve, reject) => {
