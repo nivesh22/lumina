@@ -43,6 +43,9 @@ export const env = {
   maxToolCallsDeep: num(process.env.MAX_TOOL_CALLS_DEEP, 24),
   maxWallClockSecDeep: num(process.env.MAX_WALL_CLOCK_SEC_DEEP, 240),
 
+  /** When set, every route but /health requires this in X-Gateway-Secret. Unset in local dev. */
+  gatewaySecret: process.env.GATEWAY_SECRET ?? '',
+
   logLevel: process.env.LOG_LEVEL ?? 'info',
   /** Where the per-answer run logs land. quality/check.mjs reads this folder. */
   runsDir: resolve(process.cwd(), '../../runs')
