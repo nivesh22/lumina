@@ -7,7 +7,7 @@
 >
 > Status: ✅ done · 🔨 in progress · ⛔ blocked · ⬜ not started
 
-**Now:** Phase 1 steps 1–7 and the Phase 2 gateway are done and run locally; step 9 (`/stats`) done too; next is step 8 (deep search). The deep-search daily counter already exists (`deepcap.ts`). First-token speed is close to target (#9).
+**Now:** Phase 1 steps 1–7 and the Phase 2 gateway are done and run locally; Phase 1 is complete (steps 1–9). Next: Phase 3 checks in the UI, Phase 4 full benchmark, then deploy. First-token speed is close to target (#9).
 **Lead:** @nivesh22 · **Live UI:** https://lumina-hazel-one.vercel.app (no backend deployed yet)
 **Last updated:** 2026-10-05
 
@@ -40,7 +40,7 @@
 | 5 | Run log per answer | ✅ | @nivesh22 | `runs/` + `runs` collection; failed runs go in `runs/failing/` |
 | 6 | Spaces + jobs worker (upload → indexed) | ✅ | @nivesh22 | #15; worker is its own process (`npm run dev` starts it); crash-tested; 202 ≈ 150–260 ms locally (Atlas is ~100 ms away) |
 | 7 | Hybrid retrieval (vector + text, RRF) | ✅ | @nivesh22 | #17; recall@5 39/39 on the gold set; `auto` router thresholds in env |
-| 8 | Deep search: plan, fan-out, merge, daily cap | ⬜ | | |
+| 8 | Deep search: plan, fan-out, merge, daily cap | ✅ | @nivesh22 | #21; on the bench's 4 questions: plan 1.9–2.4 s, 4.7–7.5× quick's sources, ~15 s, ~$0.03. **Plan quality can improve: good teammate task** |
 | 9 | `/stats` | ✅ | @nivesh22 | #19; service-wide counts, per-user `deepToday`; reconciles exactly with answers' `done.costUsd` |
 
 ## Phase 2: gateway (`backend/gateway/`)

@@ -6,6 +6,7 @@ import {
   type DoneEvent,
   type MessageDoc,
   type Source,
+  type SubQuestion,
   type ThreadDoc
 } from '@lumina/contract';
 import { db } from './db.js';
@@ -71,7 +72,14 @@ export async function saveQuestion(thread: ThreadDoc, query: string): Promise<vo
   }
 }
 
-export async function saveAnswer(thread: ThreadDoc, text: string, sources: Source[], done: DoneEvent): Promise<void> {
+/** The answer, with its sources and done event; a deep answer also keeps the plan it ran (SPEC 5.3). */
+export async function saveAnswer(
+  thread: ThreadDoc,
+  text: string,
+  sources: Source[],
+  done: DoneEvent,
+  subQuestions?: SubQuestion[]
+): Promise<void> {
   await (await messages()).insertOne({
     _id: randomUUID(),
     threadId: thread._id,
@@ -81,6 +89,7 @@ export async function saveAnswer(thread: ThreadDoc, text: string, sources: Sourc
     answerId: done.answerId,
     sources,
     done,
+    ...(subQuestions?.length ? { subQuestions } : {}),
     createdAt: new Date()
   });
 }

@@ -20,6 +20,7 @@ import { fetchPageCached, type Page } from './page.js';
 import { bestSnippet, excerpt } from './passages.js';
 import { writeRunLog } from './runlog.js';
 import { recordRequest } from './stats.js';
+import { CitationFilter, errorText, round6 } from './citations.js';
 import { searchQueryFor, type Turn } from './threads.js';
 import { recall, save } from './memory.js';
 import { citeLabel, searchDocuments, type DocHit } from './rag.js';
@@ -572,49 +573,5 @@ function toDocSource(h: DocHit, n: number): Source {
   return { n, kind: 'doc', title: h.title, snippet: h.text, docId: h.docId, locator: h.locator };
 }
 
-/**
- * Drops any [n] that is not in the sources list as tokens stream, so a dangling citation
- * never reaches the client. Holds back an unfinished "[12" until it closes.
- */
-class CitationFilter {
-  private buf = '';
-  constructor(private readonly valid: (n: number) => boolean) {}
-
-  push(text: string): string {
-    this.buf += text;
-    let out = '';
-    while (this.buf) {
-      const i = this.buf.indexOf('[');
-      if (i === -1) {
-        out += this.buf;
-        this.buf = '';
-        break;
-      }
-      out += this.buf.slice(0, i);
-      this.buf = this.buf.slice(i);
-      const m = /^\[(\d{1,3})\]/.exec(this.buf);
-      if (m) {
-        if (this.valid(Number(m[1]))) out += m[0];
-        this.buf = this.buf.slice(m[0].length);
-      } else if (/^\[\d{0,3}$/.test(this.buf)) {
-        break;
-      } else {
-        out += '[';
-        this.buf = this.buf.slice(1);
-      }
-    }
-    return out;
-  }
-
-  flush(): string {
-    const rest = this.buf;
-    this.buf = '';
-    return rest;
-  }
-}
-
 /** Fetch into the page cache in the background; the answer never waits on this. */
 const warmPage = (url: string) => void fetchPageCached(url, AbortSignal.timeout(FETCH_TIMEOUT_MS), FETCH_TIMEOUT_MS).catch(() => undefined);
-
-const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err)) || 'unknown error';
-const round6 = (n: number) => Math.round(n * 1e6) / 1e6;

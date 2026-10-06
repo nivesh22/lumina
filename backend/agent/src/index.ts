@@ -59,7 +59,8 @@ import { env } from './env.js';
 import { pingDb } from './db.js';
 import { runQuick } from './quick.js';
 import { getStats } from './stats.js';
-import { deepUsedToday } from './deepcap.js';
+import { deepUsedToday, releaseDeep, reserveDeep, resetsAt as deepResetsAt } from './deepcap.js';
+import { runDeep } from './deep.js';
 import { acceptUpload, createSpace, findSpace, kindOf, listDocuments, listSpaces } from './spaces.js';
 import { list as listMemories, remove as removeMemory } from './memory.js';
 import { createThread, findThread, getThread, listThreads, recentHistory, saveAnswer, saveQuestion } from './threads.js';
@@ -296,10 +297,6 @@ app.post('/threads/:threadId/ask', async (req, res, next) => {
       res.status(400).json({ error: body.error.issues.map((i) => i.message).join('; '), status: 400 });
       return;
     }
-    if (body.data.depth === 'deep') {
-      res.status(501).json({ error: 'not implemented yet: depth=deep', status: 501 });
-      return;
-    }
     const { mode, spaceId } = body.data;
     if (mode === 'docs' && !spaceId) {
       res.status(400).json({ error: 'mode "docs" needs a spaceId', status: 400 });
@@ -320,12 +317,37 @@ app.post('/threads/:threadId/ask', async (req, res, next) => {
       res.status(404).json({ error: `no space ${spaceId}`, status: 404 });
       return;
     }
+    const ask = { requestId: res.locals.requestId as string, userId, threadId, query: body.data.query, history, startedAt, mode, spaceId };
+
+    if (body.data.depth === 'deep') {
+      // The spend gate, here next to the spending: reserve before anything is spent. If the
+      // counter cannot be read, fail closed: no reservation, no deep search.
+      if (!(await reserveDeep(userId))) {
+        res.status(429).json({
+          error: `deep-search daily limit reached (${env.deepDailyCap} per day)`,
+          status: 429,
+          resetsAt: deepResetsAt(),
+          requestId: res.locals.requestId
+        });
+        return;
+      }
+      const savingQuestion = saveQuestion(thread, body.data.query);
+      let result = null;
+      try {
+        result = await runDeep(ask, res);
+      } catch (err) {
+        // Failed before the plan: nothing was spent, so the allowance comes back.
+        if ((err as { beforePlan?: boolean }).beforePlan) await releaseDeep(userId);
+        else throw err;
+      }
+      await savingQuestion;
+      if (result) await saveAnswer(thread, result.text, result.sources, result.done, result.subQuestions);
+      return;
+    }
+
     // Recorded alongside the answer rather than before it, so it costs no time to first token.
     const savingQuestion = saveQuestion(thread, body.data.query);
-    const result = await runQuick(
-      { requestId: res.locals.requestId as string, userId, threadId, query: body.data.query, history, startedAt, mode, spaceId },
-      res
-    );
+    const result = await runQuick(ask, res);
     await savingQuestion;
     if (result) await saveAnswer(thread, result.text, result.sources, result.done);
   } catch (err) {
