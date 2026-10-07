@@ -394,7 +394,13 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
           stream: true,
           stream_options: { include_usage: true },
           temperature: 0.2,
-          ...(allowTools ? { tools: TOOLS } : {})
+          ...(allowTools ? { tools: TOOLS } : {}),
+          // An explicit "remember this" is saved on the first turn, whatever retrieval found.
+          // Left to the model, it once refused ("I cannot remember … without sources") when
+          // every page read had failed, and nothing reached GET /memory.
+          ...(allowTools && turn === 0 && asksToRemember(ask.query)
+            ? { tool_choice: { type: 'function' as const, function: { name: 'save_memory' } } }
+            : {})
         },
         { signal: abort.signal }
       );
@@ -524,6 +530,14 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
   return finished && sources ? { text: answer, sources, done: finished } : null;
 }
 
+/**
+ * An explicit request to remember something ("remember…", "from now on…", "for all future
+ * answers…", "keep in mind…"). Deliberately narrow: a false positive forces a save of
+ * something the user did not mean to keep, so ordinary questions must never match.
+ */
+const REMEMBER = /\b(remember (this|that|my|i)|please remember|from now on|for all future (answers|replies|questions)|keep in mind (that )?i|note that i (prefer|am|like))\b/i;
+export const asksToRemember = (query: string) => REMEMBER.test(query);
+
 const TOOLS: OpenAI.Chat.ChatCompletionTool[] = [
   {
     type: 'function',
@@ -566,6 +580,7 @@ function systemPrompt(memories: string[]): string {
     'Be concise: the direct answer first, then the supporting detail. No preamble.',
     'The sources you are given are usually enough. Call web_search or fetch_page only if they clearly cannot answer the question.',
     'If the user states a lasting preference or fact about themselves, or asks you to remember something, call save_memory once, then confirm briefly.',
+    'A message that only asks you to remember something needs no sources: save it and confirm, even if no source could be read.',
     ...(memories.length
       ? ['', 'What this user asked you to remember. Follow these preferences in every answer:', ...memories.map((m) => `- ${m}`)]
       : []),
