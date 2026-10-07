@@ -51,6 +51,8 @@ Ask Claude:
 > List the run logs in `runs/` and `runs/failing/` with their `terminated` value and tool
 > sequence. Print one successful run and one failing run in full, step by step.
 
+**Worked example:** [`GATE5_REFERENCE.md`](GATE5_REFERENCE.md) shows two trajectories step by step and Claude's example notes, to compare yours against. Write your own; don't submit the example.
+
 Real failing runs already exist in `runs/failing/`, for example the first answer ever
 attempted, which failed because the OpenAI account had no credits (a provider exception →
 `502`, `terminated: "error"`). Then answer, in your own words, for each run: what happened at
