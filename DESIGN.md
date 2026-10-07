@@ -6,8 +6,9 @@ Five processes and five pieces of state. The **web UI** (provided React app) is 
 Vercel. The **gateway** (Express, `:8787`) runs on Fly.io and is the only public backend.
 The **agent service** (Express, `:8000`) runs on Fly.io with no public address, reachable only
 over Fly private networking. The **jobs worker** is a second process from the agent codebase
-(`npm run worker`), deployed as its own Fly process group, so a 25 MB PDF parse can never stall
-an answer stream. **MongoDB Atlas (M0)** holds everything else. The non-service components that
+(`npm run worker`), running on the agent's Fly machine (`deploy/start-agent.sh`), so a 25 MB PDF
+parse can never stall an answer stream. Inside the agent, web pages are parsed on a small pool
+of **worker threads**, not on the thread that streams answers. **MongoDB Atlas (M0)** holds everything else. The non-service components that
 carry state or make decisions: the **`jobs` collection** (the queue the worker polls), the
 **two-tier search cache** (an in-process LRU in the agent in front of the TTL'd `searchCache`
 collection), the **deep-search counter** (one document per `{userId, UTC day}`), the
@@ -36,7 +37,11 @@ agent is down before the stream starts, the gateway returns `502`. If it dies mi
 status line is already sent, so the gateway emits an SSE `error` event and closes; there is never
 a `done` after a failure. If the browser disconnects, the gateway aborts its upstream request and
 the agent cancels the model call, logging `terminated: "error"` with the reason, so no one pays
-for an answer nobody reads. **Agent → worker:** no direct link; the agent inserts a `jobs` row
+for an answer nobody reads. **Agent → the outside world** (search, pages, OpenAI, Mongo): every
+call has a hard time limit on a plain timer (15 s for any database operation, a few seconds for a
+page), because a call that never settles ignores the answer's own cap: one stalled page once held
+an answer open for five minutes. A page that is too slow is dropped as a failed trace step and the
+answer goes ahead with the pages already read. **Agent → worker:** no direct link; the agent inserts a `jobs` row
 and the worker polls the collection and claims a job atomically. If the worker crashes holding a
 job, the claim goes stale after 5 minutes and is re-claimed, up to 3 attempts, then the
 document is `failed` with its error. The UI learns progress by polling
@@ -62,13 +67,16 @@ up" and retries. An answer that ignores a fresh document is acceptable; a docume
 
 ## Trade-offs
 
-**A separate worker process instead of `worker_threads`:** ingestion fails and scales on its own,
-at the cost of a second thing to deploy and a polling delay before a job starts.
+**The jobs worker as a second process on the agent's machine, not a machine of its own:** a PDF
+parse still never blocks an answer stream, and there is one less machine to pay for, at the cost
+that the agent and the worker restart together and cannot scale apart. Page parsing inside the
+agent went the other way, onto worker threads, after in-thread parsing blocked every answer's
+first token under load.
 **An in-memory rate limit instead of a shared one:** no database round trip on every request, at
 the cost of being per instance — two gateway instances would give a user twice the limit. I run
 one instance, and the limit protects the service from abuse; it is not billing.
-**Atlas Vector Search instead of a dedicated vector store:** one document per citation and a
-plain `spaceId` filter, at the cost of the M0 three-search-index limit — I had to drop the
+**Atlas Vector Search instead of a dedicated vector store:** a chunk's text, page and vector live
+in one document, so a citation needs no join, and `spaceId` is a plain filter, at the cost of the M0 three-search-index limit — I had to drop the
 sample dataset's index to fit `chunks_text`.
 **`gpt-4o-mini` for every step, including deep-search planning — the one I am unsure about.**
 It keeps a quick answer well under the $0.05 budget, but a deep search is only as good as its
