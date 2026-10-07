@@ -7,9 +7,10 @@
 >
 > Status: ✅ done · 🔨 in progress · ⛔ blocked · ⬜ not started
 
-**Now:** Deployed (Fly + Vercel). Deployed TTFT p95 4.3 s vs 2.5 s target: decide on a 2-vCPU agent machine (~+$4/month). Then the graded eval on Linux.
+**Now:** Deployed (Fly + Vercel); the TTFT miss on 1 vCPU is accepted for now. Next: the graded eval on Linux and the human tasks in SUBMISSION_TASKS.md.
 **Lead:** @nivesh22 · **Live UI:** https://lumina-hazel-one.vercel.app · **Gateway:** https://nivesh-lumina-gateway.fly.dev
-**Last updated:** 2026-10-05
+**Last updated:** 2026-10-06
+**Human tasks before submission** (trajectories, deep-vs-quick verdict, video, `DESIGN.md` in the lead's words): see [`SUBMISSION_TASKS.md`](SUBMISSION_TASKS.md). Pick one, put your name on it, and open an issue.
 
 ## Blockers and open decisions
 
