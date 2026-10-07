@@ -1,5 +1,17 @@
 # GRADING.md: the rubric, where we stand, and feedback
 
+## Expected score: 82 / 85 automated, + up to 15 manual
+
+| | Points | Source |
+|---|---|---|
+| **Automated** | **82 / 85** | `eval/build-report.mjs`, run on graded run 3's results ([37554091352](https://github.com/nivesh22/lumina/actions/runs/37554091352), deployed app, 2026-10-07) |
+| Lost | 3 | Performance & SLA 7/10: first-token p95 3.9 s vs 2.5 s (graded run 4 in progress with a fix) |
+| **Manual** | **0–15** | Deep search quality, human gate, deploy & docs: a grader awards these; they depend on [`SUBMISSION_TASKS.md`](SUBMISSION_TASKS.md) tasks 1–4 |
+| **If every manual row is earned** | **97 / 100** | 100 if the first-token target is also met |
+
+> This number is computed, not estimated: Claude ran the builder on the latest graded run's
+> `eval-results` artifact. Re-run it after each graded run and update this box.
+
 > Source of truth for the rows and points: [`eval/rubric.json`](eval/rubric.json) (100 points:
 > 85 automated, 15 manual). The final score is whatever `eval/build-report.mjs` computes from
 > the **graded run against the deployed app**, never this file. This page tracks where we
@@ -12,7 +24,7 @@
 > Status: ✅ passing · ⚠️ at risk / partial · ❌ failing · ☐ needs a person
 
 **Graded run:** GitHub Actions "Graded eval" against `https://nivesh-lumina-gateway.fly.dev`.
-Latest: run [37551300944](https://github.com/nivesh22/lumina/actions/runs/37551300944) (2026-10-07): **gates 0–3 pass, gate 4 fails** (SLA, deep, memory; details per row).
+Latest: run [37554091352](https://github.com/nivesh22/lumina/actions/runs/37554091352) (2026-10-07, graded run 3): **gates 0–3 pass; gate 4 misses only first-token p95** (3.9 s); all 22 capability checks pass. Earlier: [run 1](https://github.com/nivesh22/lumina/actions/runs/37551300944), [run 2](https://github.com/nivesh22/lumina/actions/runs/37552957500).
 **Logs and results** (eval artifact, trajectories, Fly logs, trace, `/stats`): see [where to find them](SUBMISSION_TASKS.md#where-to-find-logs-trajectories-and-results).
 **Evidence below** is from that graded run on the deployed app unless a row says "local"
 (the last full local eval passed gates 1–4 on 2026-10-06).
@@ -21,13 +33,13 @@ Latest: run [37551300944](https://github.com/nivesh22/lumina/actions/runs/375513
 
 | Row | Pts | What is checked | Status | Evidence | Owner | Feedback |
 |---|---|---|---|---|---|---|
-| UI lights up & contract | 10 | Every route returns the declared shape and status through the gateway (401, 404, 413, 429, 501, 502); `ask` streams `trace → sources → token → done`, sources before the first token | ✅ | Contract probes 4/4; sources before first token 1.0; 413/429/502 tested in #1, #15, #23 | | |
-| Search & cited answers | 20 | Citation grounding ≥ 0.95 against the fetched page; retrieval rate 1.0; pages fetched, not snippets; repeat query `searchCached: true` | ✅ | Grounding 1.0, 0 dangling, error rate 0, cache hit rate 50 % (target ≥ 50 %) | | |
-| Memory | 10 | Preference saved in thread A changes thread B, trace shows `recall_memory`; listed; deleted and the effect disappears | ❌ deployed | `memorySaved` failed: every page read failed, and the model answered "I cannot remember preferences or facts without sources" instead of calling `save_memory`. Passes locally 3/3. **Code fix in progress**: an explicit "remember this" must save regardless of retrieval | | |
-| RAG over documents | 15 | `202` < 300 ms; indexed via the worker; `kind: doc` citation with a page; `auto` picks documents; recall@5 ≥ 0.70 | ✅ | recall@5 1.0; 202 p95 160 ms; page locators; router picks docs; search during ingest 0.17× idle | | |
-| Deep search | 15 | Plan (≥ 3 sub-questions) before any retrieval; every step and source tagged; contiguous numbering; ≥ 2× quick's sources; inside cost and time budget; cap + 1 → 429 with `resetsAt`; no quick run calls `plan_research` | ❌ deployed | Plan p95 2.3 s, answer p95 16.4 s, $0.033, cap 429 ✅, no quick escalation ✅. **But 1 of 4 runs got 0 sources** (all 16 page reads timed out or were refused), failing `deepReadsMore` (0×) and `deepAttribution`. Cause: the single vCPU queues every page behind one parse worker. Same root cause as Performance & SLA | | |
-| Performance & SLA | 10 | `bench.mjs` exits 0 (every SLA target) and `quality/check.mjs` has no error-severity failure | ❌ deployed | **TTFT p95 9.6 s vs 2.5 s** under the full bench (4.3 s on the smoke run). Every other SLA target met; quality check 0 errors. Local: every target met. Cause: one shared vCPU, page parsing is CPU-bound. Fix: 2-vCPU agent (~+$4/month) | @nivesh22 | Nivesh will take care of it. |
-| Logging, tracing & stats | 5 | One `X-Request-Id` across gateway and agent logs; every failed tool call has an error string; `/stats` reconciles within 1 %; `/health` names model, provider, vector store | ✅ | `statsReconciles`, `requestIdEchoed`, `healthNames` pass; A1 passes | | |
+| UI lights up & contract | 10 | Every route returns the declared shape and status through the gateway (401, 404, 413, 429, 501, 502); `ask` streams `trace → sources → token → done`, sources before the first token | ✅ 10/10 | Contract probes 4/4; sources before first token 1.0; 413/429/502 tested in #1, #15, #23 | | |
+| Search & cited answers | 20 | Citation grounding ≥ 0.95 against the fetched page; retrieval rate 1.0; pages fetched, not snippets; repeat query `searchCached: true` | ✅ 20/20 | Grounding 0.993, 0 dangling, error rate 0, cache hit rate 97.5 % | | |
+| Memory | 10 | Preference saved in thread A changes thread B, trace shows `recall_memory`; listed; deleted and the effect disappears | ✅ 10/10 | Save, recall in a new thread, delete all pass. Was ❌ in run 1 (the model refused to save without sources); fixed in #44 by forcing `save_memory` on an explicit "remember this" | | |
+| RAG over documents | 15 | `202` < 300 ms; indexed via the worker; `kind: doc` citation with a page; `auto` picks documents; recall@5 ≥ 0.70 | ✅ 15/15 | recall@5 1.0; 202 p95 258 ms; page locators; router picks docs; search during ingest 0.43× idle | | |
+| Deep search | 15 | Plan (≥ 3 sub-questions) before any retrieval; every step and source tagged; contiguous numbering; ≥ 2× quick's sources; inside cost and time budget; cap + 1 → 429 with `resetsAt`; no quick run calls `plan_research` | ✅ 15/15 | Plan p95 2.1 s; 4.33× quick's sources (min); answer p95 11.5 s; $0.019; cap 429 ✅; no quick escalation. Was ❌ in run 1 (one run, 0 sources); fixed by the 2-vCPU agent (#44) | | |
+| Performance & SLA | 10 | `bench.mjs` exits 0 (every SLA target) and `quality/check.mjs` has no error-severity failure | ◐ 7/10 | **First-token p95 3.9 s vs 2.5 s** (run 1: 9.6 s, run 2: 4.6 s). Every other SLA target met; quality check 0 errors. Fixes so far: 2 vCPUs (#44), replace failed page reads at once (#46); in run 4: snippet fallback when no page loads in time (#48) | @nivesh22 | Nivesh will take care of it. |
+| Logging, tracing & stats | 5 | One `X-Request-Id` across gateway and agent logs; every failed tool call has an error string; `/stats` reconciles within 1 %; `/health` names model, provider, vector store | ✅ 5/5 | `statsReconciles`, `requestIdEchoed`, `healthNames` pass; A1 passes | | |
 
 ## Manual rows (15 points), judged by a person
 
@@ -59,12 +71,10 @@ Latest: run [37551300944](https://github.com/nivesh22/lumina/actions/runs/375513
 
 ## Where we stand
 
-- **Automated (graded run):** 50 of 85 pass outright (contract 10, search 20, RAG 15, logging 5).
-  Memory (10) has a code fix in progress; Deep search (15) and Performance & SLA (10) both
-  trace to the single vCPU. Owner of Performance & SLA: @nivesh22.
-- **Highest-value next steps:** (1) the memory fix (10 points, code); (2) the 2-vCPU agent, now
-  worth up to 25 points (Deep search 15 + Performance & SLA 10) for ~$2 over two weeks, owner
-  @nivesh22; (3) the human tasks (15 points and the design red line).
+- **Automated (graded run 3):** 82 of 85. Only first-token p95 misses (Performance & SLA 7/10),
+  owner @nivesh22; graded run 4 is testing the snippet fallback.
+- **Highest-value next steps:** the human tasks in SUBMISSION_TASKS.md (15 points and the
+  design red line); then the last 3 automated points if run 4 does not recover them.
 
 ## Feedback log
 
