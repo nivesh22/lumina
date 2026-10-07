@@ -29,11 +29,12 @@ import { embeddingCostUsd } from './embed.js';
 
 const log = pino({ level: env.logLevel });
 
-// Read 5 at once: about half of pages refuse or time out, and waiting on a second round
-// costs more than reading one extra page in parallel. 1 search + 5 + 2 stays within 8 calls.
-const FETCH_FIRST = 5;
-const FETCH_MORE = 2;
-const FETCH_TIMEOUT_MS = 3500;
+// Read 4 at once and replace each failure straight away (about a quarter of pages refuse or
+// time out); the tool-call cap (8, of which search + memory take 2) bounds the replacements.
+const FETCH_FIRST = 4;
+// A page slower than this rarely makes it into an answer: the read stage has moved on.
+const FETCH_TIMEOUT_MS = 2500;
+const READ_HARD_STOP_MS = FETCH_TIMEOUT_MS + 500;
 // When to stop waiting for pages and start answering (TTFT budget 2.5 s, search ~0.8 s):
 // 3 pages in, or 2 pages after 600 ms, or 1 page after 1.4 s. With none, wait for the timeout.
 const READY_ENOUGH = 3;
@@ -195,58 +196,68 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
   }
 
   /**
-   * Read the next `n` unread results in parallel; numbering follows search rank, not
-   * finish order. The answer does not wait for the slowest page: once enough pages are in
-   * (see READY_*), the rest are abandoned, each as a failed trace step that says why.
+   * Read the top results, FETCH_FIRST at a time, and REPLACE each failure at once with the
+   * next unread result, within the tool-call budget. (A second batch started only after the
+   * first had given up cost the slowest deployed answers 3-4 s more.) Numbering follows
+   * search rank, not finish order. The answer does not wait for the slowest page: once
+   * enough are in (READY_*), or at the hard stop, the rest are abandoned as failed steps.
    */
-  async function readNext(n: number, reason: string) {
-    const urls = results
-      .map((r) => r.url)
-      .filter((u) => !seenUrls.has(u) && !/\.pdf($|\?)/i.test(u))
-      .slice(0, Math.max(0, Math.min(n, env.maxToolCalls - toolCalls.length)));
+  async function readPages(reason: string) {
+    const candidates = results.map((r) => r.url).filter((u) => !seenUrls.has(u) && !/\.pdf($|\?)/i.test(u));
+    let budget = Math.max(0, env.maxToolCalls - toolCalls.length);
     const t0 = Date.now();
     const giveUp = new AbortController();
     let ready = 0;
-    // Each read records its own result as it lands, so the answer can go ahead with what is
-    // in without awaiting a straggler (undefined = still loading).
-    const got: (ReadPage | null | undefined)[] = urls.map(() => undefined);
-    const reads = Promise.all(
-      urls.map((u, i) =>
-        read(u, reason, giveUp.signal).then((p) => {
-          got[i] = p;
+    let pending = 0;
+    let next = 0;
+    let stopped = false;
+    // By search rank: the page, null (failed), or absent while still loading.
+    const got = new Map<number, ReadPage | null>();
+    const inflight: Promise<void>[] = [];
+    const launch = (why: string) => {
+      if (stopped || budget <= 0 || next >= candidates.length) return;
+      budget--;
+      pending++;
+      const rank = next++;
+      inflight.push(
+        read(candidates[rank]!, why, giveUp.signal).then((p) => {
+          pending--;
+          got.set(rank, p);
           if (p) ready++;
-          return p;
+          else launch('a page failed, so read the next result in its place');
         })
-      )
-    );
-    let timer: NodeJS.Timeout | undefined;
-    const enough = new Promise<void>((resolve) => {
+      );
+    };
+    for (let i = 0; i < FETCH_FIRST; i++) launch(reason);
+
+    await new Promise<void>((resolve) => {
       const check = () => {
         const ms = Date.now() - t0;
-        // The last clause is the hard stop: with no page ready, still stop waiting at the
-        // fetch timeout. Without it, one fetch that never settled hung an answer for 5 min.
+        // The last two clauses: nothing left to wait for, and the hard stop (without it, one
+        // fetch that never settled once hung an answer for 5 minutes).
         if (
           ready >= READY_ENOUGH ||
           (ready >= READY_SOME && ms >= READY_SOME_MS) ||
           (ready >= 1 && ms >= READY_ONE_MS) ||
-          ms >= FETCH_TIMEOUT_MS + 500
+          pending === 0 ||
+          ms >= READ_HARD_STOP_MS
         ) {
           resolve();
-        } else timer = setTimeout(check, 25);
+        } else setTimeout(check, 25);
       };
       check();
     });
-    await Promise.race([reads, enough]);
-    clearTimeout(timer);
+    stopped = true;
     giveUp.abort(new Error(`abandoned: still loading after ${Date.now() - t0} ms; answering from the pages already read`));
     // Aborted reads settle within a tick; give them a moment to be traced, but never wait
     // on one that ignores the abort.
-    await Promise.race([reads, new Promise((r) => setTimeout(r, 150))]);
-    for (const p of got) if (p) pages.push(p);
+    await Promise.race([Promise.all(inflight), new Promise((r) => setTimeout(r, 150))]);
+    for (const rank of [...got.keys()].sort((a, b) => a - b)) {
+      const p = got.get(rank);
+      if (p) pages.push(p);
+    }
     // Let the slow ones finish off the request path, so a repeat of this question has them.
-    urls.forEach((u, i) => {
-      if (!got[i]) warmPage(u);
-    });
+    for (let rank = 0; rank < next; rank++) if (!got.get(rank)) warmPage(candidates[rank]!);
   }
 
   async function runModelTool(c: { name: string; args: string }): Promise<string> {
@@ -369,10 +380,7 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
     const readStart = Date.now();
 
     if (useWeb) {
-      await readNext(FETCH_FIRST, 'read the top results; answers come from page text, not search snippets');
-      if (pages.length === 0 && !atCap()) {
-        await readNext(FETCH_MORE, 'none of the top pages were readable, so read the next results');
-      }
+      await readPages('read the top results; answers come from page text, not search snippets');
     }
     timing.readMs = Date.now() - readStart;
 
