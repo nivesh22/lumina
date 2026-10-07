@@ -18,7 +18,7 @@
 | 4 | Record the 60–90 s video | Deploy & docs row | | ⬜ |
 | 5 | Improve the deep-search planner prompt (optional, raises task 2's score) | Deep search quality | | ⬜ |
 | 6 | Click through every feature in the UI and report bugs (Phase 3) | — | | ⬜ |
-| 7 | Run the graded eval, assemble and publish `report.json` | All automated rows | @nivesh22 | ⬜ |
+| 7 | Run the graded eval, assemble and publish `report.json` | All automated rows | @nivesh22 | 🔨 preview live: graded run 5, notes and video still TODO |
 
 ---
 
