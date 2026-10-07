@@ -11,6 +11,7 @@
 **Lead:** @nivesh22 · **Live UI:** https://lumina-hazel-one.vercel.app · **Gateway:** https://nivesh-lumina-gateway.fly.dev
 **Last updated:** 2026-10-06
 **Human tasks before submission** (trajectories, deep-vs-quick verdict, video, `DESIGN.md` in the lead's words): see [`SUBMISSION_TASKS.md`](SUBMISSION_TASKS.md). Pick one, put your name on it, and open an issue.
+**Grading:** every rubric row, where we stand, and a feedback column: see [`GRADING.md`](GRADING.md).
 
 ## Blockers and open decisions
 
