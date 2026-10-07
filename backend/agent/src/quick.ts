@@ -13,7 +13,7 @@ import {
   type ToolName
 } from '@lumina/contract';
 import { env } from './env.js';
-import { llm, llmCostUsd } from './llm.js';
+import { hedgedStream, llmCostUsd } from './llm.js';
 import { type SearchResult } from './search.js';
 import { cachedSearch } from './cache.js';
 import { fetchPageCached, type Page } from './page.js';
@@ -38,6 +38,9 @@ const READ_HARD_STOP_MS = FETCH_TIMEOUT_MS + 500;
 // No page at all after this long: answer from the search snippets instead (see readPages).
 const READ_SNIPPET_FALLBACK_MS = 1500;
 const SNIPPET_SOURCES = 3;
+// If the model has not started streaming by now, send an identical second request (llm.ts).
+// Its first chunk is usually ~0.5 s; spikes of 2 s+ alone could fail the first-token SLA.
+const LLM_HEDGE_MS = 1200;
 // When to stop waiting for pages and start answering (TTFT budget 2.5 s, search ~0.8 s):
 // 3 pages in, or 2 pages after 600 ms, or 1 page after 1.4 s. With none, wait for the timeout.
 const READY_ENOUGH = 3;
@@ -95,6 +98,7 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
   let searchHits = 0;
   let liveSearches = 0;
   let embedTokens = 0;
+  let hedges = 0;
   let tokensIn = 0;
   let tokensOut = 0;
   let ttftMs: number | null = null;
@@ -415,7 +419,7 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
       // A later turn without tools means the model asked for more than the cap allows.
       if (turn > 0 && !allowTools) capped = true;
       const llmStart = Date.now();
-      const stream = await llm().chat.completions.create(
+      const { chunks: stream, hedged } = await hedgedStream(
         {
           model: env.llmModel,
           messages,
@@ -430,12 +434,15 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
             ? { tool_choice: { type: 'function' as const, function: { name: 'save_memory' } } }
             : {})
         },
-        { signal: abort.signal }
+        abort.signal,
+        LLM_HEDGE_MS
       );
+      let turnPromptTokens = 0;
 
       const calls = new Map<number, { id: string; name: string; args: string }>();
       for await (const chunk of stream) {
         if (chunk.usage) {
+          turnPromptTokens = chunk.usage.prompt_tokens;
           tokensIn += chunk.usage.prompt_tokens;
           tokensOut += chunk.usage.completion_tokens;
         }
@@ -452,6 +459,12 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
           ensureSources();
           emit(filter.push(delta.content));
         }
+      }
+      // The cancelled request of a hedge was still billed for its input: count it, so
+      // costUsd never under-reports (its few output tokens are not visible to us).
+      if (hedged) {
+        tokensIn += turnPromptTokens;
+        hedges++;
       }
 
       if (sources || calls.size === 0) break;
@@ -527,6 +540,7 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
       searchCached,
       ttftMs,
       latencyMs,
+      hedges,
       ...timing
     },
     'answer'

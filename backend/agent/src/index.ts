@@ -59,6 +59,7 @@ import { env } from './env.js';
 import { pingDb } from './db.js';
 import { runQuick } from './quick.js';
 import { warmParsePool } from './parsepool.js';
+import { llm } from './llm.js';
 import { getStats } from './stats.js';
 import { deepUsedToday, releaseDeep, reserveDeep, resetsAt as deepResetsAt } from './deepcap.js';
 import { runDeep } from './deep.js';
@@ -379,6 +380,9 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
 
 app.listen(env.port, () => {
   warmParsePool();
+  // Open the connection to OpenAI now (a free call), so the first answer after a deploy
+  // does not pay for DNS + TLS on top of its first token.
+  void llm().models.list().catch((err: Error) => log.warn({ err: err.message }, 'OpenAI warm-up failed'));
   log.info(
     {
       port: env.port,
