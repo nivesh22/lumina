@@ -73,6 +73,8 @@ grader would:
 - Is the deep answer *better* (more angles, more sources, clearer structure), or just longer?
 - Are the sub-questions in the plan ones a person would have asked? Any that overlap or pad?
 
+**Worked example:** [`DEEP_VS_QUICK_REFERENCE.md`](DEEP_VS_QUICK_REFERENCE.md) runs one question at both depths and gives Claude's example verdict, to compare yours against. Write your own; don't submit the example.
+
 Question used: `________________________________`
 Verdict, in your words:
 
