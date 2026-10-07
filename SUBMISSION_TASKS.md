@@ -172,6 +172,8 @@ what happened).
 
 ### Known result going in
 
-Accepted by the lead (2026-10-06): the deployed first-token p95 misses its target (4.3 s vs
-2.5 s on the smoke run). The agent machine has one shared vCPU and page parsing is CPU-bound.
-Everything else passes. Fix if wanted: resize the agent to shared-cpu-2x (~+$4/month).
+Graded run 5 ([37557650906](https://github.com/nivesh22/lumina/actions/runs/37557650906), deployed app) passes
+gates 0–4: every SLA target and all 22 checks; the builder scores it **85 / 85 automated**.
+**Build the final report from that run's `eval-results` artifact** (download it into `reports/`
+and `runs/`, step 2 above). First-token p95 passed with little margin (2,472 ms vs 2,500 ms),
+so a fresh run can tip either way.

@@ -7,7 +7,7 @@
 >
 > Status: ✅ done · 🔨 in progress · ⛔ blocked · ⬜ not started
 
-**Now:** Deployed (Fly + Vercel); the TTFT miss on 1 vCPU is accepted for now. Next: the graded eval on Linux and the human tasks in SUBMISSION_TASKS.md.
+**Now:** Deployed; graded run 5 passes gates 0–4 on the deployed app (85/85 automated, see GRADING.md). Left: the human tasks in SUBMISSION_TASKS.md, then build and publish the /evals report.
 **Lead:** @nivesh22 · **Live UI:** https://lumina-hazel-one.vercel.app · **Gateway:** https://nivesh-lumina-gateway.fly.dev
 **Last updated:** 2026-10-06
 **Human tasks before submission** (trajectories, deep-vs-quick verdict, video, `DESIGN.md` in the lead's words): see [`SUBMISSION_TASKS.md`](SUBMISSION_TASKS.md). Pick one, put your name on it, and open an issue.
@@ -60,17 +60,17 @@
 
 | Step | Status | Owner |
 |---|---|---|
-| `bench.mjs` exits 0 | ✅ | @nivesh22 | Local, #27: every SLA target and all 22 checks. TTFT p95 1.75 s, 202 p95 279 ms, grounding 182/183, 0 errors, recall@5 1.0 |
+| `bench.mjs` exits 0 | ✅ | @nivesh22 | Deployed (graded run 5): every SLA target, all 22 checks; TTFT p95 2.47 s |
 | `quality/check.mjs .` ≤ 1 | ✅ | @nivesh22 | 0 errors; warnings A3 (fetch runs) and P2 (cohort precedents) |
-| `eval/eval.mjs` six gates | 🔨 | @nivesh22 | Local: gates 1–4 ✅. Gate 0 passes run directly, but eval.mjs cannot spawn npm on Windows: run the graded eval on Linux. Gate 5 is the lead's (read 2 run logs) |
+| `eval/eval.mjs` six gates | ✅ | @nivesh22 | Graded run 5 (GitHub Actions, Linux, deployed app): gates 0–4 pass; gate 5 is the human gate (SUBMISSION_TASKS.md task 1) |
 
 ## Phase 5: deploy
 
 | Step | Status | Owner | Notes |
 |---|---|---|---|
 | UI on Vercel | ✅ | @nivesh22 | `VITE_API_URL` = the Fly gateway (Vercel env, production) |
-| Agent on Fly.io (private) | ✅ | @nivesh22 | #29: `nivesh-lumina-agent`, sjc, shared-cpu-1x 1 GB, agent + worker on one machine, **no IPs** (`.internal` only) |
-| Gateway on Fly.io (public) | ✅ | @nivesh22 | #29: `nivesh-lumina-gateway`, sjc, 256 MB, always on. Smoke bench: all pass except TTFT p95 4.3 s (1 shared vCPU parses pages slowly) |
+| Agent on Fly.io (private) | ✅ | @nivesh22 | `nivesh-lumina-agent`, sjc, **shared-cpu-2x 1 GB** (#44), agent + worker on one machine, **no IPs** |
+| Gateway on Fly.io (public) | ✅ | @nivesh22 | #29: `nivesh-lumina-gateway`, sjc, 256 MB, always on |
 
 ## Phase 6: submit
 
