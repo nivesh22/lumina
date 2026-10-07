@@ -13,6 +13,7 @@
 
 **Graded run:** GitHub Actions "Graded eval" against `https://nivesh-lumina-gateway.fly.dev`.
 Latest: run [37551300944](https://github.com/nivesh22/lumina/actions/runs/37551300944), in progress.
+**Logs and results** (eval artifact, trajectories, Fly logs, trace, `/stats`): see [where to find them](SUBMISSION_TASKS.md#where-to-find-logs-trajectories-and-results).
 **Evidence below** is from the last full local eval (gates 1–4 passed, 2026-10-06) and the deployed
 smoke run, unless a row says otherwise.
 
@@ -34,7 +35,7 @@ smoke run, unless a row says otherwise.
 |---|---|---|---|---|---|
 | Deep search quality | 5 | Same question at both depths: deep must be **better**, not longer (broader, sources quick missed, sub-questions a person would ask, no padding) | ☐ ⚠️ | [Task 2](SUBMISSION_TASKS.md#2-deep-search-quality-better-or-only-longer-e3). Known risk: the planner sometimes overlaps or pads sub-questions ([task 5](SUBMISSION_TASKS.md#5-improve-the-planner-optional)) | |
 | Human gate & answer quality | 5 | `/evals` shows one successful and one failing trajectory, every step, with what each taught us; grader samples five answers | ☐ | [Task 1](SUBMISSION_TASKS.md#1-the-human-gate-read-two-trajectories-p1) | |
-| Deploy & docs | 5 | UI on Vercel with `/evals` from this run; services on Fly/Vercel against Atlas; agent not publicly reachable; no key reachable from the browser; design section and run notes render | ⚠️ | Deployed ✅, agent private ✅ (no IPs), no secrets in the UI bundle ✅. Still to do: `/evals` report ([task 7](SUBMISSION_TASKS.md#7-run-the-graded-eval-and-publish-the-report-lead--claude)), `DESIGN.md` in the lead's words ([task 3](SUBMISSION_TASKS.md#3-designmd-the-unsure-trade-off)), video ([task 4](SUBMISSION_TASKS.md#4-the-video-6090-s)) | |
+| Deploy & docs | 5 | UI on Vercel with `/evals` from this run; services on Fly/Vercel against Atlas; agent not publicly reachable; no key reachable from the browser; design section and run notes render | ⚠️ | Deployed ✅, agent private ✅ (no IPs), no secrets in the UI bundle ✅. Still to do: `/evals` report ([task 7](SUBMISSION_TASKS.md#7-run-the-graded-eval-and-publish-the-report-lead--claude)), `DESIGN.md` in the lead's words ([task 3](SUBMISSION_TASKS.md#3-designmd-the-design-section-in-the-leads-own-words)), video ([task 4](SUBMISSION_TASKS.md#4-the-video-6090-s)) | |
 
 ## Red lines (any one is an automatic flag)
 
@@ -46,7 +47,7 @@ smoke run, unless a row says otherwise.
 | No 2xx answer on a provider exception (A1) | ✅ | Provider failure → 502 before the stream, SSE `error` event after it; tested (no OpenAI credits, Mongo outage) |
 | No capped run reported as `done` (A2) | ✅ | `terminated` is set at the call site (`cap` / `error` / `done`); A2 passes |
 | `plan_research` never called from a quick search (R2) | ✅ | Not in the quick gear's toolbelt at all; bench `quickNeverEscalates` passes |
-| Design section answers the five questions in the learner's own words | ⚠️ | `DESIGN.md` was drafted from Claude's recommendations, accepted by the lead: rewrite in your own words ([task 3](SUBMISSION_TASKS.md#3-designmd-the-unsure-trade-off)) |
+| Design section answers the five questions in the learner's own words | ⚠️ | `DESIGN.md` was drafted from Claude's recommendations, and two paragraphs are now out of date: see [task 3](SUBMISSION_TASKS.md#3-designmd-the-design-section-in-the-leads-own-words) |
 
 ## Stretch bonus (+5 each, none attempted yet)
 
