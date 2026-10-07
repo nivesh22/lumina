@@ -1,0 +1,552 @@
+{
+  "assignment": "Assignment 1: LUMINA",
+  "student": "Nivesh Kannan Elangovanraaj",
+  "deployedAt": "2026-10-07T01:53:31.332Z",
+  "runNotes": "gpt-4o-mini · tavily · MongoDB Atlas M0 · Fly.io sjc (agent shared-cpu-2x, private) · Vercel UI",
+  "design": {
+    "components": "Five processes and five pieces of state. The **web UI** (provided React app) is static on\r\nVercel. The **gateway** (Express, `:8787`) runs on Fly.io and is the only public backend.\r\nThe **agent service** (Express, `:8000`) runs on Fly.io with no public address, reachable only\r\nover Fly private networking. The **jobs worker** is a second process from the agent codebase\r\n(`npm run worker`), running on the agent's Fly machine (`deploy/start-agent.sh`), so a 25 MB PDF\r\nparse can never stall an answer stream. Inside the agent, web pages are parsed on a small pool\r\nof **worker threads**, not on the thread that streams answers. **MongoDB Atlas (M0)** holds everything else. The non-service components that\r\ncarry state or make decisions: the **`jobs` collection** (the queue the worker polls), the\r\n**two-tier search cache** (an in-process LRU in the agent in front of the TTL'd `searchCache`\r\ncollection), the **deep-search counter** (one document per `{userId, UTC day}`), the\r\n**`requests` collection** (per-answer cost and outcome, behind `/stats`), and the **run logs**\r\n(the `runs` collection, mirrored to `runs/<requestId>.json` locally).",
+    "responsibilities": "The **gateway** is the only component the browser may talk to, and the only one that applies\r\nCORS, checks `X-User-Id`, assigns or reuses `X-Request-Id`, validates bodies against the\r\ncontract, and rate-limits per user. It holds no provider key and never decides anything about\r\nspend. The **agent service** is the only component that may hold a provider key (OpenAI, Tavily)\r\nor call a model, and the only one that decides a request is over its deep-search cap — the cap\r\nsits next to the spending, so it cannot be bypassed by skipping the edge. It is also the only\r\none that may expose `plan_research`, and only to a `depth: \"deep\"` request: the tool list is\r\nfiltered before the first model call. It accepts requests only from the gateway (private\r\nnetwork plus a shared-secret header). The **worker** is the only component that parses, chunks,\r\nembeds, and flips a document to `indexed`; the upload route only stores the file and enqueues a\r\njob. Nobody but the agent writes run logs or `requests` rows.",
+    "communication": "**Browser → gateway:** HTTP JSON, and SSE for `/ask`. **Gateway → agent:** the same contract over\r\nHTTP, with the SSE stream piped through unbuffered (no compression, flush per event). If the\r\nagent is down before the stream starts, the gateway returns `502`. If it dies mid-stream, the\r\nstatus line is already sent, so the gateway emits an SSE `error` event and closes; there is never\r\na `done` after a failure. If the browser disconnects, the gateway aborts its upstream request and\r\nthe agent cancels the model call, logging `terminated: \"error\"` with the reason, so no one pays\r\nfor an answer nobody reads. **Agent → the outside world** (search, pages, OpenAI, Mongo): every\r\ncall has a hard time limit on a plain timer (15 s for any database operation, a few seconds for a\r\npage), because a call that never settles ignores the answer's own cap: one stalled page once held\r\nan answer open for five minutes. A page that is too slow is dropped as a failed trace step and the\r\nanswer goes ahead with the pages already read. **Agent → worker:** no direct link; the agent inserts a `jobs` row\r\nand the worker polls the collection and claims a job atomically. If the worker crashes holding a\r\njob, the claim goes stale after 5 minutes and is re-claimed, up to 3 attempts, then the\r\ndocument is `failed` with its error. The UI learns progress by polling\r\n`GET /spaces/{id}/documents`.",
+    "state": "**Authoritative** (losing it loses data): threads, messages, memories, documents and their GridFS\r\nfiles, `jobs`, `requests`, `runs`, and the deep-search counter. **Derived** (deletable without\r\nloss): both tiers of the search cache, and the `chunks` collection, which is a rebuildable view\r\nof GridFS — re-running a document's job regenerates it. That is why a retry is safe: finished\r\nstages are not re-run (if every chunk was written, the retry only re-runs the probe), and a\r\npartial write is deleted and redone from GridFS, so a retry can never leave duplicates. The deep-search counter is an atomic `$inc` that reserves a slot *before* any\r\nspending, so two concurrent deep requests cannot both pass at 4 of 5. When Mongo is down, the\r\nsearch cache degrades silently to a live search (`searchCached: false`), but anything an answer\r\ndepends on — history, memory, retrieval, the deep counter — fails with `502`; the counter fails\r\nclosed. **Written but not searchable:** Atlas Search is eventually consistent, so after upserting\r\nchunks the document stays in `embedding` (~95 %) while the worker probes the vector index for a\r\nchunk it just wrote, with backoff, for up to 60 s. Until the probe returns it, the document is\r\nnot `indexed` and is never cited. If the probe times out, the job fails with \"index not caught\r\nup\" and retries. An answer that ignores a fresh document is acceptable; a document marked\r\n`indexed` that cannot be found is not.",
+    "tradeoffs": "**The jobs worker as a second process on the agent's machine, not a machine of its own:** a PDF\r\nparse still never blocks an answer stream, and there is one less machine to pay for, at the cost\r\nthat the agent and the worker restart together and cannot scale apart. Page parsing inside the\r\nagent went the other way, onto worker threads, after in-thread parsing blocked every answer's\r\nfirst token under load.\r\n**An in-memory rate limit instead of a shared one:** no database round trip on every request, at\r\nthe cost of being per instance — two gateway instances would give a user twice the limit. I run\r\none instance, and the limit protects the service from abuse; it is not billing.\r\n**Atlas Vector Search instead of a dedicated vector store:** a chunk's text, page and vector live\r\nin one document, so a citation needs no join, and `spaceId` is a plain filter, at the cost of the M0 three-search-index limit — I had to drop the\r\nsample dataset's index to fit `chunks_text`.\r\n**`gpt-4o-mini` for every step, including deep-search planning — the one I am unsure about.**\r\nIt keeps a quick answer well under the $0.05 budget, but a deep search is only as good as its\r\nsub-questions, and I will not know whether a small model plans well until I have read real\r\nplans. If they come back as near-duplicates of the question, the fix is a stronger model for the\r\nplanner alone."
+  },
+  "gates": [
+    {
+      "gate": 0,
+      "name": "STATIC",
+      "status": "pass",
+      "detail": "lint, typecheck and git clean"
+    },
+    {
+      "gate": 1,
+      "name": "CONTRACT",
+      "status": "pass",
+      "detail": "C1: expectations.json is coherent",
+      "exitCode": 1
+    },
+    {
+      "gate": 2,
+      "name": "RUN",
+      "status": "pass",
+      "detail": "five queries completed inside budget",
+      "exitCode": 0
+    },
+    {
+      "gate": 3,
+      "name": "TRAJECTORY",
+      "status": "pass",
+      "detail": "9 run log(s), no error-severity trajectory failure (A3 warns)",
+      "exitCode": 1
+    },
+    {
+      "gate": 4,
+      "name": "EVAL",
+      "status": "pass",
+      "detail": "SLA: every declared target met · E1 gold set: pass · E2 thresholds: pass",
+      "exitCode": 0
+    },
+    {
+      "gate": 5,
+      "name": "HUMAN",
+      "status": "manual",
+      "detail": "P1: name the one successful and one failing trajectory you read end to end, every step,\nand what each taught you. They go on /evals. If you cannot produce a failing one, kill\nthe search provider key and run again — you do not understand the failure surface yet."
+    }
+  ],
+  "rubric": {
+    "total": 100,
+    "awarded": 85,
+    "automated": [
+      {
+        "id": "ui_lights_up_contract",
+        "label": "UI lights up & contract",
+        "points": 10,
+        "awarded": 10,
+        "status": "pass",
+        "evidence": "✓ contract probes (401/404/400): GET /memory without X-User-Id: 401 · GET /threads/thr_nope (unknown id): 404 · POST /threads/thr_x/ask with an empty body: 400 · GET /evals/report.json without X-User-Id: 404 · ✓ sources before the first token: every answer sent its sources event before its first token · ✓ /health names model, provider, store: /health names gpt-4o-mini · tavily · atlas-vector-search · db ok",
+        "rules": [
+          "C1"
+        ]
+      },
+      {
+        "id": "search_cited_answers",
+        "label": "Search & cited answers",
+        "points": 20,
+        "awarded": 20,
+        "status": "pass",
+        "evidence": "✓ citation grounding >= 0.95: citation grounding 1 over 162 verifiable citations, 0 dangling · ✓ retrieval rate = 1.0: retrieval rate 1 — the share of answers whose run actually searched · ✓ search cache hits on repeats: search cache hit rate 100% on a workload that is 50% repeats",
+        "rules": [
+          "E2"
+        ]
+      },
+      {
+        "id": "memory",
+        "label": "Memory (thread + long-term)",
+        "points": 10,
+        "awarded": 10,
+        "status": "pass",
+        "evidence": "✓ save_memory lands in GET /memory: GET /memory lists 1 new row after the save and the trace shows save_memory · ✓ recall crosses into a new thread: a new thread's trace carries 1 recall_memory step(s) · ✓ DELETE removes it: DELETE /memory/mem_muxfyx6o39rflk removed the row",
+        "rules": []
+      },
+      {
+        "id": "rag_documents",
+        "label": "RAG over documents",
+        "points": 15,
+        "awarded": 15,
+        "status": "pass",
+        "evidence": "✓ 202 accept p95 < 300ms: 202 accept p95 247ms · ✓ reaches indexed via the worker: 4/4 corpus file(s) reached indexed after a 202 · ✓ citation carries a page locator: 110 document citation(s) carry a page locator, e.g. p. 1 · ✓ mode=auto picks documents: mode=auto retrieved from the Space — \"mode=auto: check the Space's documents · best match 0.75 ≥ 0.66, so answer from the documents\" · ✓ recall@5 >= 0.7: recall@5 1 over 30 gold questions",
+        "rules": [
+          "E1",
+          "E2"
+        ]
+      },
+      {
+        "id": "deep_search",
+        "label": "Deep search (plan, fan-out, merged citations, spend gate)",
+        "points": 15,
+        "awarded": 15,
+        "status": "pass",
+        "evidence": "✓ plan streamed before any retrieval: 4/4 deep runs planned >= 3 sub-questions, 4/4 streamed the plan before retrieving anything · ✓ every step and source tagged with its sub-question: all 4 deep runs tag every retrieval step and every source with its subQuestion · ✓ deep reads more than quick: worst deep/quick distinct-source ratio 4.00x (need 2x) · ✓ deep stays inside its budget: 0 deep run(s) over $0.35, 0 over 24 tool calls · ✓ quick never escalates to plan_research (R2): 75 quick run(s), none called plan_research · ✓ deep cap+1 returns 429 with resetsAt: request 6 of a 5/day deep cap returned 429 with resetsAt 2026-10-08T00:00:00.000Z",
+        "rules": [
+          "E2",
+          "B3",
+          "R2"
+        ]
+      },
+      {
+        "id": "performance_sla",
+        "label": "Performance & SLA gate",
+        "points": 10,
+        "awarded": 10,
+        "status": "pass",
+        "evidence": "✓ bench.mjs exits 0: 0 SLA target(s) missed · ✓ the quick gear stayed in its own envelope: 0/75 quick run(s) exceeded $0.05 or 8 tool calls · ✓ no error-severity quality failure: quality: 0 error(s), 2 warning(s) over 9 run log(s)",
+        "rules": [
+          "B1",
+          "B2",
+          "B3",
+          "A2",
+          "A3"
+        ]
+      },
+      {
+        "id": "observability",
+        "label": "Logging, tracing & stats",
+        "points": 5,
+        "awarded": 5,
+        "status": "pass",
+        "evidence": "✓ one X-Request-Id correlates both logs: 71/71 answers returned an X-Request-Id to correlate the two logs · ✓ /stats reconciles with the run: /stats.answers=459 against 71 answers this run · ✓ every failed tool call carries an error (A1): A1: 9 run(s)",
+        "rules": [
+          "A1"
+        ]
+      }
+    ],
+    "manual": [
+      {
+        "id": "deep_search_quality",
+        "label": "Deep search quality (human half)",
+        "points": 5,
+        "awarded": 0,
+        "status": "manual",
+        "evidence": "a grader asks the same question at both depths and reads both answers. The deep one has to be BETTER, not merely longer: broader coverage, sources the quick answer missed, sub-questions a person would actually have asked, and no padding. Judged by a person, never a model",
+        "rules": [
+          "E3",
+          "P1"
+        ]
+      },
+      {
+        "id": "human_gate_answer_quality",
+        "label": "Human gate & answer quality",
+        "points": 5,
+        "awarded": 0,
+        "status": "manual",
+        "evidence": "/evals renders one successful and one failing trajectory in full, every step, with what each taught the learner; grader reads five sampled answers for concision, relevance, and honesty when retrieval is thin",
+        "rules": [
+          "P1"
+        ]
+      },
+      {
+        "id": "deploy_docs",
+        "label": "Deploy & docs",
+        "points": 5,
+        "awarded": 0,
+        "status": "manual",
+        "evidence": "UI deployed on Vercel (the submitted URL) with /evals rendering GET /evals/report.json from this run; services on Fly.io or Vercel against an Atlas cluster; agent service not publicly reachable; no key or connection string reachable from the browser; the design section (five questions) and run notes render on the page",
+        "rules": []
+      }
+    ],
+    "redLines": [
+      {
+        "check": "no fabricated citation in the bench sample (E2)",
+        "ok": true,
+        "detail": "0 citation(s) resolved to nothing retrieved in that request"
+      },
+      {
+        "check": "no run that hit a cap reported as terminated=done (A2)",
+        "ok": true,
+        "detail": "9 run(s)"
+      },
+      {
+        "check": "plan_research never called from a quick search: depth is opted into, never drifted into (R2)",
+        "ok": true,
+        "detail": "75 quick run(s), none called plan_research"
+      },
+      {
+        "check": "no 2xx answer served on a provider exception (A1)",
+        "ok": true,
+        "detail": "9 run(s)"
+      }
+    ]
+  },
+  "bench": {
+    "ranAt": "2026-10-07T01:41:31.554Z",
+    "target": "https://nivesh-lumina-gateway.fly.dev",
+    "pass": true,
+    "sla": [
+      {
+        "metric": "ttft p95",
+        "target": 2500,
+        "actual": 2472,
+        "unit": "ms",
+        "comparator": "<=",
+        "pass": true
+      },
+      {
+        "metric": "answer p95",
+        "target": 12000,
+        "actual": 4814,
+        "unit": "ms",
+        "comparator": "<=",
+        "pass": true
+      },
+      {
+        "metric": "202 accept p95",
+        "target": 300,
+        "actual": 271,
+        "unit": "ms",
+        "comparator": "<=",
+        "pass": true
+      },
+      {
+        "metric": "search p95 during ingest / idle",
+        "target": 1.3,
+        "actual": 0.653,
+        "unit": "×",
+        "comparator": "<=",
+        "pass": true
+      },
+      {
+        "metric": "recall@5",
+        "target": 0.7,
+        "actual": 1,
+        "unit": "",
+        "comparator": ">=",
+        "pass": true
+      },
+      {
+        "metric": "search cache hit rate",
+        "target": 50,
+        "actual": 100,
+        "unit": "%",
+        "comparator": ">=",
+        "pass": true
+      },
+      {
+        "metric": "deep plan p95",
+        "target": 4000,
+        "actual": 1673,
+        "unit": "ms",
+        "comparator": "<=",
+        "pass": true
+      },
+      {
+        "metric": "deep answer p95",
+        "target": 90,
+        "actual": 14.7,
+        "unit": "s",
+        "comparator": "<=",
+        "pass": true
+      },
+      {
+        "metric": "deep sub-questions (min)",
+        "target": 3,
+        "actual": 4,
+        "unit": "",
+        "comparator": ">=",
+        "pass": true
+      },
+      {
+        "metric": "deep/quick source ratio (min)",
+        "target": 2,
+        "actual": 4,
+        "unit": "×",
+        "comparator": ">=",
+        "pass": true
+      },
+      {
+        "metric": "cost per deep answer",
+        "target": 0.35,
+        "actual": 0.0233,
+        "unit": "$",
+        "comparator": "<=",
+        "pass": true
+      },
+      {
+        "metric": "citation grounding",
+        "target": 0.95,
+        "actual": 1,
+        "unit": "",
+        "comparator": ">=",
+        "pass": true
+      },
+      {
+        "metric": "error rate",
+        "target": 0.01,
+        "actual": 0,
+        "unit": "",
+        "comparator": "<=",
+        "pass": true
+      },
+      {
+        "metric": "cost per answer (quick)",
+        "target": 0.05,
+        "actual": 0.0004,
+        "unit": "$",
+        "comparator": "<=",
+        "pass": true
+      },
+      {
+        "metric": "sources before the first token",
+        "target": 1,
+        "actual": 1,
+        "unit": "",
+        "comparator": ">=",
+        "pass": true
+      },
+      {
+        "metric": "citations with no matching source",
+        "target": 0,
+        "actual": 0,
+        "unit": "",
+        "comparator": "<=",
+        "pass": true
+      }
+    ],
+    "citationGrounding": 1,
+    "recallAt5": 1,
+    "retrievalRate": 1,
+    "errorRate": 0,
+    "latency": {
+      "ttftP50Ms": 989,
+      "ttftP95Ms": 2472,
+      "answerP50Ms": 2113,
+      "answerP95Ms": 4814,
+      "accept202P95Ms": 271
+    },
+    "cost": {
+      "meanCostPerAnswerUsd": 0.0003620133333333332,
+      "meanCostPerDeepAnswerUsd": 0.02328375,
+      "declaredPriceTableUsd": 0.016597924050632908,
+      "projectedMonthlyUsd": 265.4187,
+      "projectedMonthlyNoCacheUsd": 836.2013333333333
+    },
+    "searchCacheHitRatePct": 100,
+    "answers": 79
+  },
+  "quality": {
+    "project": "lumina",
+    "checkedAt": "2026-10-07T01:41:31.593Z",
+    "runs": 9,
+    "errors": 0,
+    "warnings": 2,
+    "results": [
+      {
+        "id": "C1",
+        "title": "Declared expectations are internally coherent",
+        "severity": "error",
+        "status": "pass",
+        "detail": "contract coherent"
+      },
+      {
+        "id": "A1",
+        "title": "Tool errors surface as errors",
+        "severity": "error",
+        "status": "pass",
+        "detail": "9 run(s)"
+      },
+      {
+        "id": "A2",
+        "title": "The loop terminates because it finished",
+        "severity": "error",
+        "status": "pass",
+        "detail": "9 run(s)"
+      },
+      {
+        "id": "A3",
+        "title": "No tool thrash",
+        "severity": "warn",
+        "status": "fail",
+        "detail": "req_984fe70c-09d: \"fetch_page\" called 5x consecutively (cap 4); req_e47345a8-17f: \"fetch_page\" called 5x consecutively (cap 4)"
+      },
+      {
+        "id": "R1",
+        "title": "Required tools were actually called",
+        "severity": "error",
+        "status": "skip",
+        "detail": "none declared"
+      },
+      {
+        "id": "R2",
+        "title": "Forbidden tools were not called",
+        "severity": "error",
+        "status": "skip",
+        "detail": "none declared"
+      },
+      {
+        "id": "E1",
+        "title": "A gold set exists and is non-trivial",
+        "severity": "error",
+        "status": "pass",
+        "detail": "39 items"
+      },
+      {
+        "id": "E2",
+        "title": "Declared eval thresholds are met",
+        "severity": "error",
+        "status": "pass",
+        "detail": "4 threshold(s) met"
+      },
+      {
+        "id": "E3",
+        "title": "A judge model may report, never block",
+        "severity": "warn",
+        "status": "manual",
+        "detail": "confirm no error-severity rule derives its verdict from a model"
+      },
+      {
+        "id": "B1",
+        "title": "Token budget respected",
+        "severity": "error",
+        "status": "pass",
+        "detail": "9 run(s)"
+      },
+      {
+        "id": "B2",
+        "title": "Latency budget respected",
+        "severity": "warn",
+        "status": "pass",
+        "detail": "9 run(s)"
+      },
+      {
+        "id": "B3",
+        "title": "Cost budget respected",
+        "severity": "warn",
+        "status": "pass",
+        "detail": "9 run(s)"
+      },
+      {
+        "id": "P1",
+        "title": "A human read a full trajectory",
+        "severity": "info",
+        "status": "manual",
+        "detail": "name the successful and failing trajectories you read end to end"
+      },
+      {
+        "id": "P2",
+        "title": "Every rule cites a real precedent",
+        "severity": "warn",
+        "status": "fail",
+        "detail": "10 rule(s) still lack a real precedent: C1, A2, A3, R1, R2, E1, E2, B1, B2, B3"
+      }
+    ]
+  },
+  "trajectories": {
+    "successful": {
+      "requestId": "req_e47345a8-17f",
+      "terminated": "done",
+      "steps": [
+        {
+          "step": 1,
+          "tool": "web_search",
+          "ok": true,
+          "ms": 27
+        },
+        {
+          "step": 2,
+          "tool": "recall_memory",
+          "ok": true,
+          "ms": 28
+        },
+        {
+          "step": 3,
+          "tool": "fetch_page",
+          "ok": false,
+          "ms": 617,
+          "error": "abandoned: still loading after 617 ms; answering from the pages already read"
+        },
+        {
+          "step": 4,
+          "tool": "fetch_page",
+          "ok": false,
+          "ms": 18,
+          "error": "403 from medium.com"
+        },
+        {
+          "step": 5,
+          "tool": "fetch_page",
+          "ok": true,
+          "ms": 607
+        },
+        {
+          "step": 6,
+          "tool": "fetch_page",
+          "ok": true,
+          "ms": 547
+        },
+        {
+          "step": 7,
+          "tool": "fetch_page",
+          "ok": false,
+          "ms": 597,
+          "error": "abandoned: still loading after 617 ms; answering from the pages already read"
+        }
+      ],
+      "notes": "TODO — what did reading this run end to end teach you? Replace this line; a grader reads it."
+    },
+    "failing": {
+      "requestId": "req_muw6ad3gpel0ly",
+      "terminated": "error",
+      "steps": [
+        {
+          "step": 1,
+          "tool": "web_search",
+          "ok": true,
+          "ms": 2462
+        },
+        {
+          "step": 2,
+          "tool": "fetch_page",
+          "ok": true,
+          "ms": 683
+        },
+        {
+          "step": 3,
+          "tool": "fetch_page",
+          "ok": true,
+          "ms": 1024
+        },
+        {
+          "step": 4,
+          "tool": "fetch_page",
+          "ok": true,
+          "ms": 1401
+        },
+        {
+          "step": 5,
+          "tool": "fetch_page",
+          "ok": true,
+          "ms": 2305
+        }
+      ],
+      "notes": "TODO — what did reading this run end to end teach you? Replace this line; a grader reads it."
+    }
+  }
+}
