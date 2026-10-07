@@ -35,6 +35,9 @@ const FETCH_FIRST = 4;
 // A page slower than this rarely makes it into an answer: the read stage has moved on.
 const FETCH_TIMEOUT_MS = 2500;
 const READ_HARD_STOP_MS = FETCH_TIMEOUT_MS + 500;
+// No page at all after this long: answer from the search snippets instead (see readPages).
+const READ_SNIPPET_FALLBACK_MS = 1500;
+const SNIPPET_SOURCES = 3;
 // When to stop waiting for pages and start answering (TTFT budget 2.5 s, search ~0.8 s):
 // 3 pages in, or 2 pages after 600 ms, or 1 page after 1.4 s. With none, wait for the timeout.
 const READY_ENOUGH = 3;
@@ -235,10 +238,13 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
         const ms = Date.now() - t0;
         // The last two clauses: nothing left to wait for, and the hard stop (without it, one
         // fetch that never settled once hung an answer for 5 minutes).
+        // With no page read at all by READ_SNIPPET_FALLBACK_MS, waiting longer rarely helps
+        // (from Fly, some sites never load in time): fall back to the search snippets.
         if (
           ready >= READY_ENOUGH ||
           (ready >= READY_SOME && ms >= READY_SOME_MS) ||
           (ready >= 1 && ms >= READY_ONE_MS) ||
+          (ready === 0 && ms >= READ_SNIPPET_FALLBACK_MS) ||
           pending === 0 ||
           ms >= READ_HARD_STOP_MS
         ) {
@@ -248,13 +254,27 @@ export async function runQuick(ask: QuickAsk, res: Response): Promise<QuickResul
       check();
     });
     stopped = true;
-    giveUp.abort(new Error(`abandoned: still loading after ${Date.now() - t0} ms; answering from the pages already read`));
+    const toSnippets = ready === 0;
+    giveUp.abort(
+      new Error(
+        `abandoned: still loading after ${Date.now() - t0} ms; ${toSnippets ? 'no page was readable in time, so answering from the search snippets' : 'answering from the pages already read'}`
+      )
+    );
     // Aborted reads settle within a tick; give them a moment to be traced, but never wait
     // on one that ignores the abort.
     await Promise.race([Promise.all(inflight), new Promise((r) => setTimeout(r, 150))]);
     for (const rank of [...got.keys()].sort((a, b) => a - b)) {
       const p = got.get(rank);
       if (p) pages.push(p);
+    }
+    // The fallback AGENTS.md allows: "if you fall back to snippets, say so in the trace" (the
+    // abandoned steps above say so). The provider's snippet is the source's text and snippet.
+    if (!pages.length) {
+      for (const r of results) {
+        if (pages.length >= SNIPPET_SOURCES) break;
+        if (r.snippet.trim().length < 80 || pages.some((p) => p.url === r.url)) continue;
+        pages.push({ url: r.url, title: r.title, text: r.snippet, snippet: r.snippet });
+      }
     }
     // Let the slow ones finish off the request path, so a repeat of this question has them.
     for (let rank = 0; rank < next; rank++) if (!got.get(rank)) warmPage(candidates[rank]!);
