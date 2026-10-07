@@ -13,6 +13,8 @@ primary_region = "sjc" # San Jose: closest open region to the Atlas cluster in A
   LOG_LEVEL = "info"
   # Secrets (fly secrets set): MONGODB_URI, OPENAI_API_KEY, TAVILY_API_KEY, GATEWAY_SECRET
 
+# 2 vCPUs: page parsing is CPU-bound, and on 1 vCPU the graded run missed first-token p95
+# (9.6 s) and one deep search timed out on every page. ~$12/month in sjc vs ~$8.
 [[vm]]
-  size = "shared-cpu-1x"
+  size = "shared-cpu-2x"
   memory = "1gb"

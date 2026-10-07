@@ -16,7 +16,9 @@ const log = pino({ level: env.logLevel });
  * A small fixed pool; a parse that runs past PARSE_TIMEOUT_MS kills its worker (a page that
  * sends Readability into a pathological case) and a fresh one takes its place.
  */
-const SIZE = Math.max(1, Math.min(3, availableParallelism() - 1));
+// One worker per core, up to 3: the main thread mostly waits on the network, and parsing is
+// the CPU-heavy part. (cores - 1 left a 2-vCPU machine with a single parse worker.)
+const SIZE = Math.max(1, Math.min(3, availableParallelism()));
 const PARSE_TIMEOUT_MS = 5000;
 // Same extension as this file: .ts under tsx in dev, .js from dist in production.
 const EXT = extname(fileURLToPath(import.meta.url));
