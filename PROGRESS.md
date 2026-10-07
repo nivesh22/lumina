@@ -7,8 +7,8 @@
 >
 > Status: ✅ done · 🔨 in progress · ⛔ blocked · ⬜ not started
 
-**Now:** Phases 1–2 built; Phase 4 passes locally (gates 1–4, every SLA target). Next: deploy (hosting not yet chosen), then the graded eval on the deployed app.
-**Lead:** @nivesh22 · **Live UI:** https://lumina-hazel-one.vercel.app (no backend deployed yet)
+**Now:** Deployed (Fly + Vercel). Deployed TTFT p95 4.3 s vs 2.5 s target: decide on a 2-vCPU agent machine (~+$4/month). Then the graded eval on Linux.
+**Lead:** @nivesh22 · **Live UI:** https://lumina-hazel-one.vercel.app · **Gateway:** https://nivesh-lumina-gateway.fly.dev
 **Last updated:** 2026-10-05
 
 ## Blockers and open decisions
@@ -66,9 +66,9 @@
 
 | Step | Status | Owner | Notes |
 |---|---|---|---|
-| UI on Vercel | ✅ | @nivesh22 | `npx vercel deploy --prod`; needs `VITE_API_URL` once the gateway is live |
-| Agent on Fly.io (private) | ⬜ | | |
-| Gateway on Fly.io (public) | ⬜ | | |
+| UI on Vercel | ✅ | @nivesh22 | `VITE_API_URL` = the Fly gateway (Vercel env, production) |
+| Agent on Fly.io (private) | ✅ | @nivesh22 | #29: `nivesh-lumina-agent`, sjc, shared-cpu-1x 1 GB, agent + worker on one machine, **no IPs** (`.internal` only) |
+| Gateway on Fly.io (public) | ✅ | @nivesh22 | #29: `nivesh-lumina-gateway`, sjc, 256 MB, always on. Smoke bench: all pass except TTFT p95 4.3 s (1 shared vCPU parses pages slowly) |
 
 ## Phase 6: submit
 
