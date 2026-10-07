@@ -1,0 +1,68 @@
+# The graded eval: all six gates against the DEPLOYED gateway, on Linux.
+# (eval/eval.mjs cannot start `npm` on Windows, so gate 0 fails there.)
+#
+# Start it from the Actions tab → "Graded eval" → Run workflow. When it finishes, download the
+# "eval-results" artifact: reports/ (gates.json, bench.json, eval.json, quality.json) and the
+# runs/ the trajectory gate read. Then SUBMISSION_TASKS.md, task 7, turns them into /evals.
+name: Graded eval
+
+on:
+  workflow_dispatch:
+    inputs:
+      gateway:
+        description: Deployed gateway URL
+        required: true
+        default: https://nivesh-lumina-gateway.fly.dev
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # Read-only use: exporting the deployed agent's run logs for gate 3.
+      MONGODB_URI: ${{ secrets.MONGODB_URI }}
+      MONGODB_DB: lumina
+      GATEWAY: ${{ inputs.gateway }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # The UI and services type-check against the contract's built types.
+      - run: npm run build -w @lumina/contract
+
+      - name: The deployed app is up
+        run: curl -sf "$GATEWAY/health"
+
+      - name: Record when this run's workload starts
+        run: echo "STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+
+      # A workload on the deployed app, so gate 3 has this deployment's own trajectories.
+      # (Its pass/fail is not the point here; gate 2 below measures the same thing.)
+      - name: Workload on the deployed app
+        run: node benchmark/bench.mjs --smoke --target "$GATEWAY" || true
+
+      - name: Export this run's trajectories for gate 3
+        run: node .github/scripts/export-runs-since.mjs "$STARTED_AT"
+
+      - name: Six gates
+        id: gates
+        run: node eval/eval.mjs --deploy-url "$GATEWAY"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: |
+            reports/
+            runs/
+          if-no-files-found: warn
