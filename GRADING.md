@@ -45,7 +45,7 @@ Latest: run [37557650906](https://github.com/nivesh22/lumina/actions/runs/375576
 
 | Row | Pts | What is checked | Status | What's needed | Owner | Feedback |
 |---|---|---|---|---|---|---|
-| Deep search quality | 5 | Same question at both depths: deep must be **better**, not longer (broader, sources quick missed, sub-questions a person would ask, no padding) | ☐ ⚠️ | [Task 2](SUBMISSION_TASKS.md#2-deep-search-quality-better-or-only-longer-e3); worked example to compare against: [`DEEP_VS_QUICK_REFERENCE.md`](DEEP_VS_QUICK_REFERENCE.md) (reference only). Known risk: the planner sometimes overlaps or pads sub-questions ([task 5](SUBMISSION_TASKS.md#5-improve-the-planner-optional)) | | |
+| Deep search quality | 5 | Same question at both depths: deep must be **better**, not longer (broader, sources quick missed, sub-questions a person would ask, no padding) | ✅ verdict in | Team's verdict: [`DEEP_VS_QUICK.md`](DEEP_VS_QUICK.md) ("What are the best places to see in LA?": deep preferred). Worked example to compare against: [`DEEP_VS_QUICK_REFERENCE.md`](DEEP_VS_QUICK_REFERENCE.md) (reference only). Known risk: the planner sometimes overlaps or pads sub-questions ([task 5](SUBMISSION_TASKS.md#5-improve-the-planner-optional)) | | |
 | Human gate & answer quality | 5 | `/evals` shows one successful and one failing trajectory, every step, with what each taught us; grader samples five answers | ☐ | [Task 1](SUBMISSION_TASKS.md#1-the-human-gate-read-two-trajectories-p1). Worked example to compare against: [`GATE5_REFERENCE.md`](GATE5_REFERENCE.md) (reference only, not for submission) | | |
 | Deploy & docs | 5 | UI on Vercel with `/evals` from this run; services on Fly/Vercel against Atlas; agent not publicly reachable; no key reachable from the browser; design section and run notes render | ⚠️ | Deployed ✅, agent private ✅ (no IPs), no secrets in the UI bundle ✅. Still to do: `/evals` report ([task 7](SUBMISSION_TASKS.md#7-run-the-graded-eval-and-publish-the-report-lead--claude)), `DESIGN.md` in the lead's words ([task 3](SUBMISSION_TASKS.md#3-designmd-the-design-section-in-the-leads-own-words)), video ([task 4](SUBMISSION_TASKS.md#4-the-video-6090-s)) | | |
 
@@ -83,3 +83,5 @@ better.
 | Date | Who | Row | Feedback |
 |---|---|---|---|
 | 2026-10-07 | @nivesh22 | Performance & SLA | Nivesh will take care of it. |
+| 2026-10-10 | teammates | Deep search quality | Deep preferred for recommendations; "some repetition and it could be organised better" (see `DEEP_VS_QUICK.md`). |
+| 2026-10-10 | teammates | Phase 3 UI walkthrough | Clicked through the app: nothing broken. |
