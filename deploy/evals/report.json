@@ -1,8 +1,8 @@
 {
   "assignment": "Assignment 1: LUMINA",
   "student": "Nivesh Kannan Elangovanraaj",
-  "deployedAt": "2026-10-07T01:53:31.332Z",
-  "runNotes": "gpt-4o-mini · tavily · MongoDB Atlas M0 · Fly.io sjc (agent shared-cpu-2x, private) · Vercel UI",
+  "deployedAt": "2026-10-10T16:51:28.772Z",
+  "runNotes": "gpt-4o-mini · tavily · Atlas M0 · Fly.io sjc",
   "design": {
     "components": "Five processes and five pieces of state. The **web UI** (provided React app) is static on\r\nVercel. The **gateway** (Express, `:8787`) runs on Fly.io and is the only public backend.\r\nThe **agent service** (Express, `:8000`) runs on Fly.io with no public address, reachable only\r\nover Fly private networking. The **jobs worker** is a second process from the agent codebase\r\n(`npm run worker`), running on the agent's Fly machine (`deploy/start-agent.sh`), so a 25 MB PDF\r\nparse can never stall an answer stream. Inside the agent, web pages are parsed on a small pool\r\nof **worker threads**, not on the thread that streams answers. **MongoDB Atlas (M0)** holds everything else. The non-service components that\r\ncarry state or make decisions: the **`jobs` collection** (the queue the worker polls), the\r\n**two-tier search cache** (an in-process LRU in the agent in front of the TTL'd `searchCache`\r\ncollection), the **deep-search counter** (one document per `{userId, UTC day}`), the\r\n**`requests` collection** (per-answer cost and outcome, behind `/stats`), and the **run logs**\r\n(the `runs` collection, mirrored to `runs/<requestId>.json` locally).",
     "responsibilities": "The **gateway** is the only component the browser may talk to, and the only one that applies\r\nCORS, checks `X-User-Id`, assigns or reuses `X-Request-Id`, validates bodies against the\r\ncontract, and rate-limits per user. It holds no provider key and never decides anything about\r\nspend. The **agent service** is the only component that may hold a provider key (OpenAI, Tavily)\r\nor call a model, and the only one that decides a request is over its deep-search cap — the cap\r\nsits next to the spending, so it cannot be bypassed by skipping the edge. It is also the only\r\none that may expose `plan_research`, and only to a `depth: \"deep\"` request: the tool list is\r\nfiltered before the first model call. It accepts requests only from the gateway (private\r\nnetwork plus a shared-secret header). The **worker** is the only component that parses, chunks,\r\nembeds, and flips a document to `indexed`; the upload route only stores the file and enqueues a\r\njob. Nobody but the agent writes run logs or `requests` rows.",
@@ -509,7 +509,7 @@
           "error": "abandoned: still loading after 617 ms; answering from the pages already read"
         }
       ],
-      "notes": "TODO — what did reading this run end to end teach you? Replace this line; a grader reads it."
+      "notes": "The search came from the cache, so it was very fast (27 ms), and then the agent checked my saved memories. It tried to read five pages, but three of them failed: two were still loading after about 0.6 seconds, so the agent stopped waiting, and medium.com blocked the request with a 403 error. The agent still finished the answer using the two pages that did load. I learned that the agent drops slow pages on purpose so the first word shows up within the 2.5-second target. That makes answers fast, but it also means some good pages get skipped. The thing I would watch is that the answer was based on only two pages. If those two sources were weak, the answer would be weak too. I would think about requiring a minimum number of pages before answering, or waiting a little longer when too few pages have loaded."
     },
     "failing": {
       "requestId": "req_muw6ad3gpel0ly",
@@ -546,7 +546,7 @@
           "ms": 2305
         }
       ],
-      "notes": "TODO — what did reading this run end to end teach you? Replace this line; a grader reads it."
+      "notes": "In this run, every step worked: the web search and all four page reads succeeded. But the run still ended in an error. There was no error message in the trajectory, so I couldn't tell what went wrong just by reading it. The problem happened after the tools finished, when the model was supposed to write the answer. From the team's notes, I learned the very first answer failed because the OpenAI account had no credits. What went right is that the app showed an error (502) instead of a made-up answer, which follows the fail"
     }
   }
 }
