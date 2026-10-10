@@ -46,8 +46,8 @@ Latest: run [37557650906](https://github.com/nivesh22/lumina/actions/runs/375576
 | Row | Pts | What is checked | Status | What's needed | Owner | Feedback |
 |---|---|---|---|---|---|---|
 | Deep search quality | 5 | Same question at both depths: deep must be **better**, not longer (broader, sources quick missed, sub-questions a person would ask, no padding) | ✅ verdict in | Team's verdict: [`DEEP_VS_QUICK.md`](DEEP_VS_QUICK.md) ("What are the best places to see in LA?": deep preferred). Worked example to compare against: [`DEEP_VS_QUICK_REFERENCE.md`](DEEP_VS_QUICK_REFERENCE.md) (reference only). Known risk: the planner sometimes overlaps or pads sub-questions ([task 5](SUBMISSION_TASKS.md#5-improve-the-planner-optional)) | | |
-| Human gate & answer quality | 5 | `/evals` shows one successful and one failing trajectory, every step, with what each taught us; grader samples five answers | ☐ | [Task 1](SUBMISSION_TASKS.md#1-the-human-gate-read-two-trajectories-p1). Worked example to compare against: [`GATE5_REFERENCE.md`](GATE5_REFERENCE.md) (reference only, not for submission) | | |
-| Deploy & docs | 5 | UI on Vercel with `/evals` from this run; services on Fly/Vercel against Atlas; agent not publicly reachable; no key reachable from the browser; design section and run notes render | ⚠️ | Deployed ✅, agent private ✅ (no IPs), no secrets in the UI bundle ✅. Still to do: `/evals` report ([task 7](SUBMISSION_TASKS.md#7-run-the-graded-eval-and-publish-the-report-lead--claude)), `DESIGN.md` in the lead's words ([task 3](SUBMISSION_TASKS.md#3-designmd-the-design-section-in-the-leads-own-words)), video ([task 4](SUBMISSION_TASKS.md#4-the-video-6090-s)) | | |
+| Human gate & answer quality | 5 | `/evals` shows one successful and one failing trajectory, every step, with what each taught us; grader samples five answers | ✅ notes in On `/evals`: `req_e47345a8-17f` (done) and `req_muw6ad3gpel0ly` (error), with Prarthana's notes (#61). Worked example to compare against: [`GATE5_REFERENCE.md`](GATE5_REFERENCE.md) (reference only, not for submission) | | |
+| Deploy & docs | 5 | UI on Vercel with `/evals` from this run; services on Fly/Vercel against Atlas; agent not publicly reachable; no key reachable from the browser; design section and run notes render | ⚠️ | Deployed ✅, agent private ✅ (no IPs), no secrets in the UI bundle ✅. `/evals` report live with notes and design (#67). Still to do: video ([task 4](SUBMISSION_TASKS.md#4-the-video-6090-s)) | | |
 
 ## Red lines (any one is an automatic flag)
 
@@ -59,7 +59,7 @@ Latest: run [37557650906](https://github.com/nivesh22/lumina/actions/runs/375576
 | No 2xx answer on a provider exception (A1) | ✅ | Provider failure → 502 before the stream, SSE `error` event after it; tested (no OpenAI credits, Mongo outage) |
 | No capped run reported as `done` (A2) | ✅ | `terminated` is set at the call site (`cap` / `error` / `done`); A2 passes |
 | `plan_research` never called from a quick search (R2) | ✅ | Not in the quick gear's toolbelt at all; bench `quickNeverEscalates` passes |
-| Design section answers the five questions in the learner's own words | ⚠️ | `DESIGN.md` was drafted from Claude's recommendations, and two paragraphs are now out of date: see [task 3](SUBMISSION_TASKS.md#3-designmd-the-design-section-in-the-leads-own-words) |
+| Design section answers the five questions in the learner's own words | ✅ | Rewritten by the team (Bhavika's draft, Nivesh's rewrite and "unsure" trade-off), facts checked against the code (#67) |
 
 ## Stretch bonus (+5 each, none attempted yet)
 
