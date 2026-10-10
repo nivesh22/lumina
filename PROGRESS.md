@@ -7,7 +7,7 @@
 >
 > Status: ✅ done · 🔨 in progress · ⛔ blocked · ⬜ not started
 
-**Now:** Deployed; graded run 5 passes gates 0–4 on the deployed app (85/85 automated, see GRADING.md). /evals preview live. Done by people: deep-vs-quick verdict, UI walkthrough (#62). Left: gate 5 notes, DESIGN.md, video, then the final /evals report.
+**Now:** Deployed; graded run 5 passes gates 0–4 on the deployed app (85/85 automated, see GRADING.md). /evals live with gate 5 notes (#61), deep-vs-quick verdict (#63) and the rewritten DESIGN.md (#67). Left: the video (Shivathmika), then one final rebuild with `--video`.
 **Lead:** @nivesh22 · **Live UI:** https://lumina-hazel-one.vercel.app · **Gateway:** https://nivesh-lumina-gateway.fly.dev
 **Last updated:** 2026-10-10
 **Human tasks before submission** (trajectories, deep-vs-quick verdict, video, `DESIGN.md` in the lead's words): see [`SUBMISSION_TASKS.md`](SUBMISSION_TASKS.md). Pick one, put your name on it, and open an issue.
@@ -28,7 +28,7 @@
 |---|---|---|---|
 | Install, `.env`, dev servers | ✅ | @nivesh22 | Each teammate needs `.env` from the lead, shared privately |
 | Atlas M0 cluster + indexes | ✅ | @nivesh22 | All 3 search indexes queryable; the M0 limit is 3, so do not add more |
-| `DESIGN.md` | ✅ | @nivesh22 | Draft; the "unsure" trade-off should be rewritten in the lead's own words |
+| `DESIGN.md` | ✅ | @nivesh22 | Rewritten in the team's words, with the lead's "unsure" trade-off (#67) |
 
 ## Phase 1: agent service (`backend/agent/`)
 
@@ -76,5 +76,5 @@
 
 | Step | Status | Owner |
 |---|---|---|
-| `/fde-lumina-eval` against the deployed app, `/evals` renders | ⬜ | |
+| `/fde-lumina-eval` against the deployed app, `/evals` renders | ✅ | @nivesh22 (#67): video still to add |
 | 60–90 s video | ⬜ | |

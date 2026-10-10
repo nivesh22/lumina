@@ -12,13 +12,13 @@
 
 | # | Task | Graded as | Owner | Status |
 |---|---|---|---|---|
-| 1 | Read one successful and one failing trajectory end to end | Gate 5 / rule P1 (human gate, 5 pts) | | ⬜ |
+| 1 | Read one successful and one failing trajectory end to end | Gate 5 / rule P1 (human gate, 5 pts) | @Prarthana-0602 | ✅ #61, on `/evals` |
 | 2 | Judge deep vs quick on one question: better, or only longer? | Deep search quality (5 pts, manual) | teammates | ✅ [`DEEP_VS_QUICK.md`](DEEP_VS_QUICK.md) |
-| 3 | Bring `DESIGN.md` up to date and into your own words (two paragraphs are now stale) | Design section on `/evals` + a red line | @nivesh22 | ⬜ |
-| 4 | Record the 60–90 s video | Deploy & docs row | | ⬜ |
+| 3 | Bring `DESIGN.md` up to date and into your own words (two paragraphs are now stale) | Design section on `/evals` + a red line | @nivesh22, Bhavika | ✅ #67, on `/evals` |
+| 4 | Record the 60–90 s video | Deploy & docs row | Shivathmika | 🔨 unlisted YouTube or Loom; not Drive (it won't embed on `/evals`) |
 | 5 | Improve the deep-search planner prompt (optional, raises task 2's score) | Deep search quality | | ⬜ |
 | 6 | Click through every feature in the UI and report bugs (Phase 3) | — | teammates | ✅ nothing broken (2026-10-10) |
-| 7 | Run the graded eval, assemble and publish `report.json` | All automated rows | @nivesh22 | 🔨 preview live: graded run 5, notes and video still TODO |
+| 7 | Run the graded eval, assemble and publish `report.json` | All automated rows | @nivesh22 | 🔨 live: graded run 5 + notes + design; only the video left |
 
 ---
 
