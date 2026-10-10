@@ -7,9 +7,9 @@
 >
 > Status: ✅ done · 🔨 in progress · ⛔ blocked · ⬜ not started
 
-**Now:** Deployed; graded run 5 passes gates 0–4 on the deployed app (85/85 automated, see GRADING.md). Left: the human tasks in SUBMISSION_TASKS.md, then build and publish the /evals report.
+**Now:** Deployed; graded run 5 passes gates 0–4 on the deployed app (85/85 automated, see GRADING.md). /evals preview live. Done by people: deep-vs-quick verdict, UI walkthrough (#62). Left: gate 5 notes, DESIGN.md, video, then the final /evals report.
 **Lead:** @nivesh22 · **Live UI:** https://lumina-hazel-one.vercel.app · **Gateway:** https://nivesh-lumina-gateway.fly.dev
-**Last updated:** 2026-10-06
+**Last updated:** 2026-10-10
 **Human tasks before submission** (trajectories, deep-vs-quick verdict, video, `DESIGN.md` in the lead's words): see [`SUBMISSION_TASKS.md`](SUBMISSION_TASKS.md). Pick one, put your name on it, and open an issue.
 **Grading:** every rubric row, where we stand, and a feedback column: see [`GRADING.md`](GRADING.md).
 
@@ -54,7 +54,7 @@
 
 | Step | Status | Owner |
 |---|---|---|
-| Cited answer, memory across threads, document page citation, quick vs deep | ⬜ | |
+| Cited answer, memory across threads, document page citation, quick vs deep | ✅ | teammates (#62): nothing broken |
 
 ## Phase 4: measure
 
