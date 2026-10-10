@@ -13,11 +13,11 @@
 | # | Task | Graded as | Owner | Status |
 |---|---|---|---|---|
 | 1 | Read one successful and one failing trajectory end to end | Gate 5 / rule P1 (human gate, 5 pts) | | ⬜ |
-| 2 | Judge deep vs quick on one question: better, or only longer? | Deep search quality (5 pts, manual) | | ⬜ |
+| 2 | Judge deep vs quick on one question: better, or only longer? | Deep search quality (5 pts, manual) | teammates | ✅ [`DEEP_VS_QUICK.md`](DEEP_VS_QUICK.md) |
 | 3 | Bring `DESIGN.md` up to date and into your own words (two paragraphs are now stale) | Design section on `/evals` + a red line | @nivesh22 | ⬜ |
 | 4 | Record the 60–90 s video | Deploy & docs row | | ⬜ |
 | 5 | Improve the deep-search planner prompt (optional, raises task 2's score) | Deep search quality | | ⬜ |
-| 6 | Click through every feature in the UI and report bugs (Phase 3) | — | | ⬜ |
+| 6 | Click through every feature in the UI and report bugs (Phase 3) | — | teammates | ✅ nothing broken (2026-10-10) |
 | 7 | Run the graded eval, assemble and publish `report.json` | All automated rows | @nivesh22 | 🔨 preview live: graded run 5, notes and video still TODO |
 
 ---
@@ -75,8 +75,8 @@ grader would:
 
 **Worked example:** [`DEEP_VS_QUICK_REFERENCE.md`](DEEP_VS_QUICK_REFERENCE.md) runs one question at both depths and gives Claude's example verdict, to compare yours against. Write your own; don't submit the example.
 
-Question used: `________________________________`
-Verdict, in your words:
+Question used: `What are the best places to see in LA?`
+Verdict, in your words: ✅ recorded word for word in [`DEEP_VS_QUICK.md`](DEEP_VS_QUICK.md). In short: deep wins for real recommendations (more options, hidden gems); quick is better organised and more concise.
 
 ## 3. `DESIGN.md`: the design section, in the lead's own words
 
