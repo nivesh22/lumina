@@ -2,84 +2,174 @@
 
 ## Components
 
-Five processes and five pieces of state. The **web UI** (provided React app) is static on
-Vercel. The **gateway** (Express, `:8787`) runs on Fly.io and is the only public backend.
-The **agent service** (Express, `:8000`) runs on Fly.io with no public address, reachable only
-over Fly private networking. The **jobs worker** is a second process from the agent codebase
-(`npm run worker`), running on the agent's Fly machine (`deploy/start-agent.sh`), so a 25 MB PDF
-parse can never stall an answer stream. Inside the agent, web pages are parsed on a small pool
-of **worker threads**, not on the thread that streams answers. **MongoDB Atlas (M0)** holds everything else. The non-service components that
-carry state or make decisions: the **`jobs` collection** (the queue the worker polls), the
-**two-tier search cache** (an in-process LRU in the agent in front of the TTL'd `searchCache`
-collection), the **deep-search counter** (one document per `{userId, UTC day}`), the
-**`requests` collection** (per-answer cost and outcome, behind `/stats`), and the **run logs**
-(the `runs` collection, mirrored to `runs/<requestId>.json` locally).
+LUMINA has 4 main parts + MongoDB.
+
+- **Frontend:** Course-provided React app, hosted on Vercel. Just static files.
+- **Gateway:** Express server on Fly.io (port 8787). Only public backend. Everything from the UI goes through this.
+- **Agent:** Another Express server on Fly.io (port 8000). Private, so only the gateway can reach it.
+- **Worker:** Separate Node process running on the agent's machine. Handles document processing.
+- **Database:** MongoDB Atlas M0 (free tier). Stores pretty much everything.
+
+A few other things worth mentioning:
+
+- We use `gpt-4o-mini` for the LLM, Tavily for web search, and OpenAI for embeddings.
+- Search cache has two layers: an in-memory LRU and MongoDB with automatic expiry.
+- The jobs collection acts as a queue for the worker.
+- We also store daily deep-search usage, request stats, and run logs in MongoDB. Each answer also gets its own JSON log file.
+- HTML parsing runs on worker threads inside the agent. Initially it was on the main thread, but that was blocking first-token latency under load.
+- The agent and jobs worker share a machine. If either crashes, the machine exits and Fly restarts both.
 
 ## Responsibilities
 
-The **gateway** is the only component the browser may talk to, and the only one that applies
-CORS, checks `X-User-Id`, assigns or reuses `X-Request-Id`, validates bodies against the
-contract, and rate-limits per user. It holds no provider key and never decides anything about
-spend. The **agent service** is the only component that may hold a provider key (OpenAI, Tavily)
-or call a model, and the only one that decides a request is over its deep-search cap — the cap
-sits next to the spending, so it cannot be bypassed by skipping the edge. It is also the only
-one that may expose `plan_research`, and only to a `depth: "deep"` request: the tool list is
-filtered before the first model call. It accepts requests only from the gateway (private
-network plus a shared-secret header). The **worker** is the only component that parses, chunks,
-embeds, and flips a document to `indexed`; the upload route only stores the file and enqueues a
-job. Nobody but the agent writes run logs or `requests` rows.
+**Gateway**
+
+- Handles CORS, user ID checks, request IDs, and request validation.
+- Rate limits asks/uploads to 30 requests/minute per user.
+- Forwards requests to the agent and streams responses back.
+- No OpenAI/Tavily keys here. Also doesn't decide any spending limits.
+
+**Agent**
+
+- Does all the actual AI work: planning, searching, model calls, and generating answers.
+- Holds the OpenAI and Tavily keys.
+- Enforces budgets:
+  - Quick: max 8 tool calls or 90 seconds.
+  - Deep: max 24 tool calls or 240 seconds. The tool budget is divided across sub-questions upfront.
+  - Runs hitting these limits are marked as capped.
+- Also enforces the daily deep-search limit.
+- Checks the gateway's shared secret before accepting requests.
+- Quick search cannot become deep search halfway through. The planning tool isn't available in quick mode, and deep mode runs planning directly in code.
+- Owns request records and run logs.
+
+**Worker**
+
+- Handles uploaded files: parsing, chunking, embedding, and indexing.
+- Uploading a file doesn't do any of this immediately. The upload endpoint stores it and creates a job.
+- The worker picks up jobs from MongoDB and processes them separately, so a large PDF doesn't hold up chat responses.
+
+One important design choice here: **budget checks happen in the agent**, not the gateway. Otherwise someone could bypass the gateway and potentially get around the limits.
 
 ## Communication
 
-**Browser → gateway:** HTTP JSON, and SSE for `/ask`. **Gateway → agent:** the same contract over
-HTTP, with the SSE stream piped through unbuffered (no compression, flush per event). If the
-agent is down before the stream starts, the gateway returns `502`. If it dies mid-stream, the
-status line is already sent, so the gateway emits an SSE `error` event and closes; there is never
-a `done` after a failure. If the browser disconnects, the gateway aborts its upstream request and
-the agent cancels the model call, logging `terminated: "error"` with the reason, so no one pays
-for an answer nobody reads. **Agent → the outside world** (search, pages, OpenAI, Mongo): every
-call has a hard time limit on a plain timer (15 s for any database operation, a few seconds for a
-page), because a call that never settles ignores the answer's own cap: one stalled page once held
-an answer open for five minutes. A page that is too slow is dropped as a failed trace step and the
-answer goes ahead with the pages already read. **Agent → worker:** no direct link; the agent inserts a `jobs` row
-and the worker polls the collection and claims a job atomically. If the worker crashes holding a
-job, the claim goes stale after 5 minutes and is re-claimed, up to 3 attempts, then the
-document is `failed` with its error. The UI learns progress by polling
-`GET /spaces/{id}/documents`.
+The basic flow:
+
+- Browser → Gateway → Agent.
+- Regular API calls use HTTP/JSON.
+- Chat answers use SSE (Server-Sent Events), so tokens can stream back as they're generated.
+- Gateway forwards the SSE stream directly, without buffering.
+
+What happens when things go wrong:
+
+- Agent unavailable before streaming starts → gateway returns 502.
+- Agent fails midway → error event, then stream closes. No fake `done` event.
+- Browser disconnects → gateway cancels the agent request, which cancels the model call. Run is logged as an error.
+- External calls have timeouts:
+  - MongoDB: 15 seconds.
+  - Quick-mode page fetch: 2.5 seconds.
+  - Deep-mode page fetch: 4 seconds.
+
+We added these timeouts because one slow page previously kept an answer running for around 5 minutes. Now we just record that page as failed and continue with whatever sources we already have.
+
+**For documents, the flow is slightly different:**
+
+- Upload creates a job in MongoDB.
+- Worker atomically claims the job. No direct communication between agent and worker.
+- If the worker crashes, the claim expires after 5 minutes and the job goes back to the queue.
+- After 3 failed attempts, we mark the document as failed and store the error.
+- UI polls the documents list for upload/indexing progress. No SSE for that.
 
 ## State
 
-**Authoritative** (losing it loses data): threads, messages, memories, documents and their GridFS
-files, `jobs`, `requests`, `runs`, and the deep-search counter. **Derived** (deletable without
-loss): both tiers of the search cache, and the `chunks` collection, which is a rebuildable view
-of GridFS — re-running a document's job regenerates it. That is why a retry is safe: finished
-stages are not re-run (if every chunk was written, the retry only re-runs the probe), and a
-partial write is deleted and redone from GridFS, so a retry can never leave duplicates. The deep-search counter is an atomic `$inc` that reserves a slot *before* any
-spending, so two concurrent deep requests cannot both pass at 4 of 5. When Mongo is down, the
-search cache degrades silently to a live search (`searchCached: false`), but anything an answer
-depends on — history, memory, retrieval, the deep counter — fails with `502`; the counter fails
-closed. **Written but not searchable:** Atlas Search is eventually consistent, so after upserting
-chunks the document stays in `embedding` (~95 %) while the worker probes the vector index for a
-chunk it just wrote, with backoff, for up to 60 s. Until the probe returns it, the document is
-not `indexed` and is never cited. If the probe times out, the job fails with "index not caught
-up" and retries. An answer that ignores a fresh document is acceptable; a document marked
-`indexed` that cannot be found is not.
+MongoDB is the source of truth for:
+
+- Threads, messages, memories.
+- Uploaded documents and original files.
+- Jobs and their statuses.
+- Request records, run logs, and daily deep-search counts.
+
+The search cache and document chunks are derived data. We can rebuild them if needed.
+
+**Retries / duplicate handling**
+
+- Document chunks can be recreated from the original file.
+- If all chunks are already saved, retry just repeats the final indexing check.
+- If a previous attempt wrote only some chunks, those are deleted before retrying.
+- So retries shouldn't create duplicate chunks.
+
+**Deep-search counter**
+
+- One counter per user per day.
+- Slot is reserved using an atomic increment before any model/search spending.
+- This matters when someone is at 4/5 searches and sends two requests at once. Only one should pass.
+- If planning fails, the slot is returned.
+
+**When MongoDB is unavailable**
+
+Not everything fails the same way:
+
+- Search cache → fall back to live web search.
+- Chat history → 502.
+- Memory recall → skip it.
+- Documents-only search → 502.
+- Auto search → use web instead of documents.
+- Deep-search counter → reject the request, since we can't safely track usage.
+
+**One annoying thing with Atlas Search:** indexing isn't immediate.
+
+Even after we save the chunks, the vector index can take a little time to catch up.
+
+So the worker:
+
+- Keeps the document at 92%.
+- Checks whether the first chunk is actually retrievable from the vector index.
+- Retries with increasing delays, up to 60 seconds.
+- Only marks the document as indexed once that check passes. Otherwise the job fails and can be retried.
+
+For citations, we group document results by page and merge at most two chunks. That way a citation points to a specific page rather than some combination of unrelated text.
 
 ## Trade-offs
 
-**The jobs worker as a second process on the agent's machine, not a machine of its own:** a PDF
-parse still never blocks an answer stream, and there is one less machine to pay for, at the cost
-that the agent and the worker restart together and cannot scale apart. Page parsing inside the
-agent went the other way, onto worker threads, after in-thread parsing blocked every answer's
-first token under load.
-**An in-memory rate limit instead of a shared one:** no database round trip on every request, at
-the cost of being per instance — two gateway instances would give a user twice the limit. I run
-one instance, and the limit protects the service from abuse; it is not billing.
-**Atlas Vector Search instead of a dedicated vector store:** a chunk's text, page and vector live
-in one document, so a citation needs no join, and `spaceId` is a plain filter, at the cost of the M0 three-search-index limit — I had to drop the
-sample dataset's index to fit `chunks_text`.
-**`gpt-4o-mini` for every step, including deep-search planning — the one I am unsure about.**
-It keeps a quick answer well under the $0.05 budget, but a deep search is only as good as its
-sub-questions, and I will not know whether a small model plans well until I have read real
-plans. If they come back as near-duplicates of the question, the fix is a stronger model for the
-planner alone.
+**1. Worker and agent on the same machine**
+
+- Chose this mainly to save money. One less Fly machine.
+- The worker is a separate process, so parsing a PDF doesn't block the agent.
+- Downside: they restart together, and we can't scale them independently.
+- Fine for our current traffic, but probably not how I'd run it at a larger scale.
+
+**2. Rate limiting in memory**
+
+- Saves a MongoDB call on every request. Simple and fast.
+- Downside: limits are per gateway instance. Two gateways would effectively allow twice the requests.
+- We're running one gateway, so this works for now.
+- Also this is just abuse protection, not something we're using for billing.
+
+**3. Atlas Vector Search**
+
+- Went with Atlas rather than adding a separate vector DB.
+- Easier to keep chunk text, embeddings, page numbers, etc. together. Citations don't need another lookup.
+- Filtering by Space is also straightforward.
+- Downside: the free tier only allows 3 search indexes. We're already using all 3.
+- Any new index would mean upgrading.
+
+**4. Hedged requests**
+
+- If the model hasn't started responding after 1.2 seconds, we fire off an identical second request.
+- Whichever responds first wins.
+- This helped bring first-token p95 below the 2.5-second target.
+- Downside: duplicate input tokens cost money, even though we only use one response.
+- Basically paying a little extra to avoid occasional slow responses.
+
+**5. The CPU upgrade — one I'm still unsure about**
+
+- Initially ran the agent on 1 shared vCPU.
+- First graded run wasn't great: first-token p95 was 9.6 seconds, and one deep search returned zero sources.
+- I moved it to 2 vCPUs. Costs around $4/month more, but I didn't want to risk missing the target again.
+- The next run still didn't pass: first-token p95 dropped to 4.6 seconds, still over the target. It took three more fixes before run 5 passed.
+
+But here's the problem:
+
+- After that we added better failure handling, snippet fallbacks, and hedged requests. (Worker threads were already there before the first run.)
+- Any of those could have helped with the latency. Probably some combination of them.
+- We never went back and tested the final code on 1 vCPU.
+
+So I still don't know if the extra CPU was actually necessary. If I had another chance, I'd run the current code on 1 vCPU and compare. It's possible we're spending an extra $4/month for no real benefit.
