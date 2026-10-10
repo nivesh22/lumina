@@ -59,10 +59,10 @@ attempted, which failed because the OpenAI account had no credits (a provider ex
 each step, why it ended the way it did, and what you would change or watch for. Paste the
 request ids and your answers here:
 
-- **Successful run** — request id: `____________`
-  - What it taught me:
-- **Failing run** — request id: `____________`
-  - What it taught me:
+- **Successful run** — request id: `req_e47345a8-17f`
+  - What it taught me: The search came from the cache, so it was very fast (27 ms), and then the agent checked my saved memories. It tried to read five pages, but three of them failed: two were still loading after about 0.6 seconds, so the agent stopped waiting, and medium.com blocked the request with a 403 error. The agent still finished the answer using the two pages that did load. I learned that the agent drops slow pages on purpose so the first word shows up within the 2.5-second target. That makes answers fast, but it also means some good pages get skipped. The thing I would watch is that the answer was based on only two pages. If those two sources were weak, the answer would be weak too. I would think about requiring a minimum number of pages before answering, or waiting a little longer when too few pages have loaded.
+- **Failing run** — request id: `req_muw6ad3gpel0ly`
+  - What it taught me: In this run, every step worked: the web search and all four page reads succeeded. But the run still ended in an error. There was no error message in the trajectory, so I couldn't tell what went wrong just by reading it. The problem happened after the tools finished, when the model was supposed to write the answer. From the team's notes, I learned the very first answer failed because the OpenAI account had no credits. What went right is that the app showed an error (502) instead of a made-up answer, which follows the "fail loud" rule. What I would change: the model step should also be recorded in the trajectory with its error message, so a problem like this is easy to see. I would also make the health check confirm that each provider actually works, because it can say "ok" even when an account has no credits.
 
 ## 2. Deep search quality: better, or only longer? (E3)
 
